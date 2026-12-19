@@ -1,0 +1,17 @@
+# Binaries
+/stats-service
+/main-service
+*.exe
+/dist/
+
+# Test artifacts
+*.test
+*.out
+coverage.*
+
+# Local configuration
+.env
+
+# Editors
+.idea/
+.vscode/

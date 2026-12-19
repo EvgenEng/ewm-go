@@ -1,0 +1,35 @@
+services:
+  stats-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ewm_stats
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${STATS_DB_PASSWORD:-postgres}
+    ports:
+      - "6542:5432"
+    volumes:
+      - stats-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -d $${POSTGRES_DB} -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  stats-service:
+    build:
+      context: .
+      args:
+        SERVICE: stats-service
+    restart: unless-stopped
+    depends_on:
+      stats-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://postgres:${STATS_DB_PASSWORD:-postgres}@stats-db:5432/ewm_stats?sslmode=disable
+      LOG_FORMAT: json
+    ports:
+      - "9090:9090"
+
+volumes:
+  stats-db-data:

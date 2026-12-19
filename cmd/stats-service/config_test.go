@@ -1,0 +1,66 @@
+package main
+
+import (
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+)
+
+func env(m map[string]string) func(string) string {
+	return func(k string) string { return m[k] }
+}
+
+func TestLoadConfigDefaults(t *testing.T) {
+	cfg, err := loadConfig(env(map[string]string{"DATABASE_URL": "postgres://db/x"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := config{
+		addr:            ":9090",
+		databaseURL:     "postgres://db/x",
+		logLevel:        slog.LevelInfo,
+		shutdownTimeout: 10 * time.Second,
+	}
+	if cfg != want {
+		t.Errorf("got %+v, want %+v", cfg, want)
+	}
+}
+
+func TestLoadConfigOverrides(t *testing.T) {
+	cfg, err := loadConfig(env(map[string]string{
+		"DATABASE_URL":     "postgres://db/x",
+		"HTTP_ADDR":        "127.0.0.1:8081",
+		"LOG_LEVEL":        "debug",
+		"LOG_FORMAT":       "JSON",
+		"SHUTDOWN_TIMEOUT": "3s",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.addr != "127.0.0.1:8081" || cfg.logLevel != slog.LevelDebug || !cfg.jsonLogs || cfg.shutdownTimeout != 3*time.Second {
+		t.Errorf("got %+v", cfg)
+	}
+}
+
+func TestLoadConfigErrors(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"no database", map[string]string{}, "DATABASE_URL"},
+		{"bad level", map[string]string{"DATABASE_URL": "x", "LOG_LEVEL": "loud"}, "LOG_LEVEL"},
+		{"bad format", map[string]string{"DATABASE_URL": "x", "LOG_FORMAT": "xml"}, "LOG_FORMAT"},
+		{"bad timeout", map[string]string{"DATABASE_URL": "x", "SHUTDOWN_TIMEOUT": "soon"}, "SHUTDOWN_TIMEOUT"},
+		{"zero timeout", map[string]string{"DATABASE_URL": "x", "SHUTDOWN_TIMEOUT": "0s"}, "SHUTDOWN_TIMEOUT"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := loadConfig(env(tt.env))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want it to mention %s", err, tt.want)
+			}
+		})
+	}
+}
