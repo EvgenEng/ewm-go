@@ -15,6 +15,7 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/config"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 	"github.com/EvgenEng/ewm-go/internal/pgdb"
+	"github.com/EvgenEng/ewm-go/internal/version"
 )
 
 // Spec describes one service.
@@ -69,7 +70,7 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	log.Info(spec.Name+" started", "addr", ln.Addr().String())
+	log.Info(spec.Name+" started", "addr", ln.Addr().String(), "version", version.Version)
 
 	return httpx.Serve(ctx, srv, ln, cfg.ShutdownTimeout)
 }

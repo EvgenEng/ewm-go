@@ -1,0 +1,89 @@
+# ewm-go
+
+[![ci](https://github.com/EvgenEng/ewm-go/actions/workflows/ci.yml/badge.svg)](https://github.com/EvgenEng/ewm-go/actions/workflows/ci.yml)
+[![Go](https://img.shields.io/badge/go-1.26-00ADD8?logo=go)](go.mod)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+
+"Explore With Me" in Go: an events board made of two services. It is a from-scratch rewrite of my
+learning project [java-explore-with-me](https://github.com/EvgenEng/java-explore-with-me) (Spring Boot, Hibernate).
+The full documentation of every endpoint is in Russian: [README.md](README.md).
+
+| Service | What it does |
+| --- | --- |
+| **stats-service** (`:9090`) | records hits of endpoints and counts them, optionally by unique IP |
+| **main-service** (`:8080`) | users, categories, events with moderation, participation requests, compilations, comments |
+
+The API contract is the same as in the Java version; everything under it was redone.
+
+## Java version vs. this one
+
+| | Java | ewm-go |
+| --- | --- | --- |
+| HTTP | Spring MVC | `net/http` with the standard method-and-path router |
+| Database | Hibernate, `create-drop` (data lost on restart) | `pgx`, hand-written SQL, embedded [goose](https://github.com/pressly/goose) migrations |
+| Tests | Postman collections only | unit and integration tests on a real PostgreSQL, end-to-end tests over HTTP, race detector |
+| Uniqueness | check, then insert (racy) | database constraints; concurrent requests cannot create duplicates |
+| Participant limit | check, then save | row lock in a transaction; a test fires 20 concurrent requests for 3 seats |
+| Errors | stack trace in the response | safe message for the client, details in the log |
+| Shutdown | none | graceful: in-flight requests finish |
+| CI/CD | the course's shared workflow | own: vet, tests, golangci-lint, compose smoke test, tagged releases to GHCR |
+| Image | JDK + Maven | static binary in distroless, non-root |
+
+## Quick start
+
+Docker is all you need. Images are published on every release (`linux/amd64`, `linux/arm64`):
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/EvgenEng/ewm-go/main/docker-compose.ghcr.yml
+docker compose -f docker-compose.ghcr.yml up
+```
+
+Pick a version with `EWM_VERSION=0.7.0` (PowerShell: `$env:EWM_VERSION = "0.7.0"`). Binaries for Linux, macOS and
+Windows with checksums are attached to every [release](https://github.com/EvgenEng/ewm-go/releases).
+To build from source instead: `docker compose up --build`.
+
+```bash
+curl -X POST localhost:8080/admin/users -H 'Content-Type: application/json' \
+  -d '{"name":"Ivan Petrov","email":"ivan@example.com"}'
+curl localhost:8080/admin/users
+```
+
+```powershell
+$body = '{"name":"Ivan Petrov","email":"ivan@example.com"}'
+Invoke-RestMethod -Method Post -Uri http://localhost:8080/admin/users `
+  -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+```
+
+Configuration is by environment variables: `DATABASE_URL` (required), `HTTP_ADDR`, `LOG_LEVEL`, `LOG_FORMAT`,
+`SHUTDOWN_TIMEOUT`, and `STATS_SERVICE_URL` for main-service (empty: views are not counted).
+
+## Development
+
+Go 1.26 or newer. Integration tests need PostgreSQL and are skipped without `TEST_DATABASE_URL`
+(each test works in its own schema, so any database will do):
+
+```bash
+docker run -d --name ewm-test-db -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:17
+export TEST_DATABASE_URL="postgres://postgres:postgres@127.0.0.1:55432/postgres?sslmode=disable"
+go test -race -count=1 ./...
+```
+
+## Design notes
+
+- **Layers.** `api` (HTTP) → domain services → `postgres` (storage). Interfaces are declared where they are
+  used, so every layer is tested with fakes and only the storage and the end-to-end tests need a database.
+- **Errors** have three kinds (`apperr`: invalid, not found, conflict) that the HTTP layer maps to 400, 404, 409
+  once. Anything else is logged and shown to the client as an opaque 500.
+- **Seat limits.** A request and the initiator's decision run in a transaction that locks the event row first and
+  counts confirmed requests in a separate statement afterwards: a count in the same statement as the wait for
+  the lock would use a stale snapshot. A concurrency test found exactly this bug.
+- **Views** come from stats-service. Sorting by views needs all matches, so it is done in memory; sorting by date
+  is paged in SQL. One statistics call serves a whole list. If stats-service is down, events are still served
+  with zero views.
+- **Releases.** A tag `vX.Y.Z` runs the tests, pushes both images to GHCR (`X.Y.Z`, `X.Y`, `latest`) and creates
+  a GitHub release with binaries and `SHA256SUMS`. The version is injected with `-ldflags`, so the tag is the
+  single source of truth.
+
+## License
+
+MIT

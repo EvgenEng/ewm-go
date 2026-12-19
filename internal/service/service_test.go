@@ -53,12 +53,15 @@ func TestRunServesUntilCanceled(t *testing.T) {
 	var migrated bool
 	spec := newSpec(func(context.Context, *pgxpool.Pool) error { migrated = true; return nil })
 
+	// Schema skips the test without a database; that must happen on the test's own goroutine.
+	dbURL := pgtest.Schema(t)
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
 		done <- service.Run(ctx, environment(map[string]string{
-			"DATABASE_URL": pgtest.Schema(t),
+			"DATABASE_URL": dbURL,
 			"HTTP_ADDR":    addr,
 			"LOG_LEVEL":    "error",
 		}), spec)

@@ -1,0 +1,64 @@
+# Runs the published images instead of building from source:
+#   docker compose -f docker-compose.ghcr.yml up
+# EWM_VERSION picks a release (default: the latest one), for example v1.0.0 -> 1.0.0.
+services:
+  stats-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ewm_stats
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${STATS_DB_PASSWORD:-postgres}
+    volumes:
+      - stats-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -d $${POSTGRES_DB} -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  stats-service:
+    image: ghcr.io/evgeneng/ewm-go/stats-service:${EWM_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      stats-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://postgres:${STATS_DB_PASSWORD:-postgres}@stats-db:5432/ewm_stats?sslmode=disable
+      LOG_FORMAT: json
+    ports:
+      - "9090:9090"
+
+  main-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ewm_main
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${MAIN_DB_PASSWORD:-postgres}
+    volumes:
+      - main-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -d $${POSTGRES_DB} -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  main-service:
+    image: ghcr.io/evgeneng/ewm-go/main-service:${EWM_VERSION:-latest}
+    restart: unless-stopped
+    depends_on:
+      main-db:
+        condition: service_healthy
+      stats-service:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgres://postgres:${MAIN_DB_PASSWORD:-postgres}@main-db:5432/ewm_main?sslmode=disable
+      STATS_SERVICE_URL: http://stats-service:9090
+      LOG_FORMAT: json
+    ports:
+      - "8080:8080"
+
+volumes:
+  stats-db-data:
+  main-db-data:
