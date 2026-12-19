@@ -77,19 +77,20 @@ type fakePinger struct{ err error }
 func (p fakePinger) Ping(context.Context) error { return p.err }
 
 type fixture struct {
-	srv        *httptest.Server
-	users      *fakeUsers
-	categories *fakeCategories
-	events     *fakeEvents
-	requests   *fakeRequests
-	statsURL   string
+	srv          *httptest.Server
+	users        *fakeUsers
+	categories   *fakeCategories
+	events       *fakeEvents
+	requests     *fakeRequests
+	compilations *fakeCompilations
+	statsURL     string
 }
 
 func newFixture(t *testing.T, db api.Pinger) *fixture {
 	t.Helper()
-	f := &fixture{users: &fakeUsers{}, categories: &fakeCategories{}, events: &fakeEvents{}, requests: &fakeRequests{}}
+	f := &fixture{users: &fakeUsers{}, categories: &fakeCategories{}, events: &fakeEvents{}, requests: &fakeRequests{}, compilations: &fakeCompilations{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	f.srv = httptest.NewServer(api.New(f.users, f.categories, f.events, f.requests, db, log))
+	f.srv = httptest.NewServer(api.New(f.users, f.categories, f.events, f.requests, f.compilations, db, log))
 	t.Cleanup(f.srv.Close)
 	return f
 }

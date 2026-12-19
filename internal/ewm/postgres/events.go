@@ -51,18 +51,20 @@ const (
 	selectEvents = `SELECT ` + eventColumns + ` FROM events e ` + eventJoins
 )
 
-func scanEvent(row pgx.Row) (event.Event, error) {
+// scanEvent reads the columns of an event. The lead destinations take the
+// columns that precede them in a query that adds some of its own.
+func scanEvent(row pgx.Row, lead ...any) (event.Event, error) {
 	var (
 		e         event.Event
 		published *time.Time
 		state     string
 	)
-	err := row.Scan(
+	err := row.Scan(append(lead,
 		&e.ID, &e.Title, &e.Annotation, &e.Description,
 		&e.Category.ID, &e.Category.Name, &e.Initiator.ID, &e.Initiator.Name,
 		&e.Location.Lat, &e.Location.Lon, &e.EventDate, &e.CreatedOn, &published,
 		&e.Paid, &e.ParticipantLimit, &e.RequestModeration, &state, &e.ConfirmedRequests,
-	)
+	)...)
 	if err != nil {
 		return event.Event{}, err
 	}

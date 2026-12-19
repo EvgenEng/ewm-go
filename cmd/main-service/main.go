@@ -15,6 +15,7 @@ import (
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/api"
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/compilation"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/postgres"
 	"github.com/EvgenEng/ewm-go/internal/ewm/request"
@@ -54,11 +55,13 @@ func newSpec(getenv func(string) string) service.Spec {
 			} else {
 				log.Warn("STATS_SERVICE_URL is not set: visits are not counted and views are always 0")
 			}
+			events := event.NewService(postgres.NewEventStore(pool), opts...)
 			return api.New(
 				user.NewService(postgres.NewUserStore(pool)),
 				category.NewService(postgres.NewCategoryStore(pool)),
-				event.NewService(postgres.NewEventStore(pool), opts...),
+				events,
 				request.NewService(postgres.NewRequestStore(pool)),
+				compilation.NewService(postgres.NewCompilationStore(pool), events),
 				pool, log,
 			), nil
 		},

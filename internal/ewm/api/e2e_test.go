@@ -13,6 +13,7 @@ import (
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/api"
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/compilation"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/postgres"
 	"github.com/EvgenEng/ewm-go/internal/ewm/request"
@@ -39,11 +40,13 @@ func newE2E(t *testing.T) *fixture {
 	}
 
 	pool := pgtest.New(t, postgres.Migrate)
+	events := event.NewService(postgres.NewEventStore(pool), event.WithStats(statsClient))
 	handler := api.New(
 		user.NewService(postgres.NewUserStore(pool)),
 		category.NewService(postgres.NewCategoryStore(pool)),
-		event.NewService(postgres.NewEventStore(pool), event.WithStats(statsClient)),
+		events,
 		request.NewService(postgres.NewRequestStore(pool)),
+		compilation.NewService(postgres.NewCompilationStore(pool), events),
 		pool, slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	srv := httptest.NewServer(handler)
@@ -480,4 +483,88 @@ func TestEndToEndRequests(t *testing.T) {
 
 	// Users who took part in events cannot be deleted.
 	f.expect(t, http.StatusConflict, http.MethodDelete, fmt.Sprintf("/admin/users/%d", guests[0]), "")
+}
+
+func TestEndToEndCompilations(t *testing.T) {
+	f := newE2E(t)
+
+	author := idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, "/admin/users",
+		`{"name":"Иван Петров","email":"ivan@example.com"}`))
+	cat := idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, "/admin/categories", `{"name":"Музыка"}`))
+	newEvent := func(title, date string, publish bool) int64 {
+		body := fmt.Sprintf(`{"title":%q,"annotation":"Аннотация события %s, подробная","description":"Описание события %s, подробное",
+			"category":%d,"eventDate":%q,"location":{"lat":1,"lon":2}}`, title, title, title, cat, date)
+		id := idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, fmt.Sprintf("/users/%d/events", author), body))
+		if publish {
+			f.expect(t, http.StatusOK, http.MethodPatch, fmt.Sprintf("/admin/events/%d", id), `{"stateAction":"PUBLISH_EVENT"}`)
+		}
+		return id
+	}
+	later := newEvent("Позже", "2031-06-01 18:00:00", true)
+	sooner := newEvent("Раньше", "2031-05-01 18:00:00", true)
+	draft := newEvent("Черновик", "2031-07-01 18:00:00", false)
+
+	// Views come from the statistics: one visit of the later event.
+	f.expect(t, http.StatusOK, http.MethodGet, fmt.Sprintf("/events/%d", later), "")
+
+	created := f.expect(t, http.StatusCreated, http.MethodPost, "/admin/compilations",
+		fmt.Sprintf(`{"title":"Летние концерты","pinned":true,"events":[%d,%d,%d]}`, later, sooner, later))
+	id := idOf(t, created)
+	events, _ := created["events"].([]any)
+	if len(events) != 2 || created["pinned"] != true {
+		t.Fatalf("created = %v", created)
+	}
+	first, _ := events[0].(map[string]any)
+	second, _ := events[1].(map[string]any)
+	if first["title"] != "Раньше" || second["title"] != "Позже" || second["views"] != float64(1) || first["views"] != float64(0) {
+		t.Errorf("events = %v", events)
+	}
+
+	// Rules.
+	f.expect(t, http.StatusCreated, http.MethodPost, "/admin/compilations", `{"title":"Пустая"}`)
+	f.expect(t, http.StatusConflict, http.MethodPost, "/admin/compilations", `{"title":"ЛЕТНИЕ КОНЦЕРТЫ"}`)
+	f.expect(t, http.StatusBadRequest, http.MethodPost, "/admin/compilations", `{"title":""}`)
+	f.expect(t, http.StatusBadRequest, http.MethodPost, "/admin/compilations", `{}`)
+	f.expect(t, http.StatusNotFound, http.MethodPost, "/admin/compilations", `{"title":"Нет такого","events":[9999]}`)
+	f.expect(t, http.StatusConflict, http.MethodPost, "/admin/compilations",
+		fmt.Sprintf(`{"title":"С черновиком","events":[%d]}`, draft))
+
+	// Public reading.
+	got := f.expect(t, http.StatusOK, http.MethodGet, fmt.Sprintf("/compilations/%d", id), "")
+	if got["title"] != "Летние концерты" {
+		t.Errorf("got = %v", got)
+	}
+	f.expect(t, http.StatusNotFound, http.MethodGet, "/compilations/9999", "")
+	list := func(query string) []map[string]any {
+		return decode[[]map[string]any](t, f.do(t, http.MethodGet, "/compilations"+query, ""))
+	}
+	if all, pinned, others := list(""), list("?pinned=true"), list("?pinned=false"); len(all) != 2 || len(pinned) != 1 || len(others) != 1 {
+		t.Errorf("all=%d pinned=%d others=%d", len(all), len(pinned), len(others))
+	}
+	if page := list("?from=1&size=1"); len(page) != 1 || page[0]["title"] != "Пустая" {
+		t.Errorf("page = %v", page)
+	}
+
+	// Update.
+	one := fmt.Sprintf("/admin/compilations/%d", id)
+	updated := f.expect(t, http.StatusOK, http.MethodPatch, one, fmt.Sprintf(`{"title":"Осенние","pinned":false,"events":[%d]}`, sooner))
+	if ev, _ := updated["events"].([]any); updated["title"] != "Осенние" || updated["pinned"] != false || len(ev) != 1 {
+		t.Errorf("updated = %v", updated)
+	}
+	kept := f.expect(t, http.StatusOK, http.MethodPatch, one, `{"pinned":true}`)
+	if ev, _ := kept["events"].([]any); kept["title"] != "Осенние" || len(ev) != 1 {
+		t.Errorf("a partial update lost data: %v", kept)
+	}
+	cleared := f.expect(t, http.StatusOK, http.MethodPatch, one, `{"events":[]}`)
+	if ev, ok := cleared["events"].([]any); !ok || len(ev) != 0 {
+		t.Errorf("cleared = %v", cleared)
+	}
+	f.expect(t, http.StatusConflict, http.MethodPatch, one, `{"title":"пустая"}`)
+	f.expect(t, http.StatusNotFound, http.MethodPatch, "/admin/compilations/9999", `{"pinned":true}`)
+
+	// Delete: the compilation goes, the events stay.
+	f.expect(t, http.StatusNoContent, http.MethodDelete, one, "")
+	f.expect(t, http.StatusNotFound, http.MethodDelete, one, "")
+	f.expect(t, http.StatusNotFound, http.MethodGet, fmt.Sprintf("/compilations/%d", id), "")
+	f.expect(t, http.StatusOK, http.MethodGet, fmt.Sprintf("/events/%d", sooner), "")
 }

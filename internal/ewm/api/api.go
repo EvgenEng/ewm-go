@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/compilation"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/ewm/request"
@@ -52,6 +53,15 @@ type Requests interface {
 	Moderate(ctx context.Context, userID, eventID int64, ids []int64, decision request.Status) (request.Result, error)
 }
 
+// Compilations is what the handlers need from the compilation service.
+type Compilations interface {
+	Create(ctx context.Context, in compilation.NewInput) (compilation.Compilation, error)
+	Update(ctx context.Context, id int64, p compilation.Patch) (compilation.Compilation, error)
+	Delete(ctx context.Context, id int64) error
+	Get(ctx context.Context, id int64) (compilation.Compilation, error)
+	List(ctx context.Context, pinned *bool, page paging.Page) ([]compilation.Compilation, error)
+}
+
 // Pinger reports whether a dependency is reachable.
 type Pinger interface {
 	Ping(ctx context.Context) error
@@ -59,17 +69,21 @@ type Pinger interface {
 
 // Handler routes the HTTP API of the main service.
 type Handler struct {
-	users      Users
-	categories Categories
-	events     Events
-	requests   Requests
-	db         Pinger
-	log        *slog.Logger
+	users        Users
+	categories   Categories
+	events       Events
+	requests     Requests
+	compilations Compilations
+	db           Pinger
+	log          *slog.Logger
 }
 
 // New returns the http.Handler of the service. db backs the health check.
-func New(users Users, categories Categories, events Events, requests Requests, db Pinger, log *slog.Logger) http.Handler {
-	h := &Handler{users: users, categories: categories, events: events, requests: requests, db: db, log: log}
+func New(users Users, categories Categories, events Events, requests Requests, compilations Compilations, db Pinger, log *slog.Logger) http.Handler {
+	h := &Handler{
+		users: users, categories: categories, events: events, requests: requests, compilations: compilations,
+		db: db, log: log,
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /admin/users", h.createUser)
@@ -98,6 +112,12 @@ func New(users Users, categories Categories, events Events, requests Requests, d
 
 	mux.HandleFunc("GET /events", h.searchPublicEvents)
 	mux.HandleFunc("GET /events/{id}", h.getPublicEvent)
+
+	mux.HandleFunc("POST /admin/compilations", h.createCompilation)
+	mux.HandleFunc("PATCH /admin/compilations/{compId}", h.updateCompilation)
+	mux.HandleFunc("DELETE /admin/compilations/{compId}", h.deleteCompilation)
+	mux.HandleFunc("GET /compilations", h.listCompilations)
+	mux.HandleFunc("GET /compilations/{compId}", h.getCompilation)
 
 	mux.HandleFunc("GET /healthz", h.health)
 

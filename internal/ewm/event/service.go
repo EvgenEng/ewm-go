@@ -239,7 +239,7 @@ func (s *Service) SearchPublic(ctx context.Context, f PublicFilter, sortBy Sort,
 	}
 
 	s.record(ctx, visit)
-	s.fillViews(ctx, events)
+	s.FillViews(ctx, events)
 	if sortBy == ByViews {
 		sort.SliceStable(events, func(i, j int) bool { return events[i].Views > events[j].Views })
 		events = window(events, page)
@@ -260,7 +260,7 @@ func (s *Service) GetPublic(ctx context.Context, id int64, visit Visit) (Event, 
 
 	s.record(ctx, visit)
 	events := []Event{e}
-	s.fillViews(ctx, events)
+	s.FillViews(ctx, events)
 	return events[0], nil
 }
 
@@ -275,9 +275,9 @@ func (s *Service) record(ctx context.Context, v Visit) {
 	}
 }
 
-// fillViews sets the number of views of each event; if the statistics are
+// FillViews sets the number of views of each event; if the statistics are
 // unavailable the views stay zero.
-func (s *Service) fillViews(ctx context.Context, events []Event) {
+func (s *Service) FillViews(ctx context.Context, events []Event) {
 	if s.stats == nil || len(events) == 0 {
 		return
 	}

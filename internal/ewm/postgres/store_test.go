@@ -16,6 +16,7 @@ import (
 
 	"github.com/EvgenEng/ewm-go/internal/apperr"
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/compilation"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/ewm/postgres"
@@ -872,4 +873,123 @@ func TestDeleteOfUserWithRequestsIsAConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantKind(t, f.users.Delete(context.Background(), f.crowd[0].ID), apperr.Conflict)
+}
+
+func TestCompilations(t *testing.T) {
+	ctx := context.Background()
+	f := newEventFixture(t)
+	s := postgres.NewCompilationStore(f.pool)
+
+	publish := func(title string, day int) int64 {
+		e := f.newEvent(title, eventDate.AddDate(0, 0, day))
+		e.State, e.PublishedOn = event.Published, eventDate.Add(-time.Hour)
+		saved, err := f.events.Add(ctx, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved.ID
+	}
+	late, early := publish("Позже", 5), publish("Раньше", 1)
+	draft, err := f.events.Add(ctx, f.newEvent("Черновик", eventDate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	titles := func(c compilation.Compilation) []string {
+		var out []string
+		for _, e := range c.Events {
+			out = append(out, e.Title)
+		}
+		return out
+	}
+
+	c, err := s.Add(ctx, compilation.Draft{Title: "Летние концерты", Pinned: true, EventIDs: []int64{late, early}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ID == 0 || !c.Pinned || !slices.Equal(titles(c), []string{"Раньше", "Позже"}) {
+		t.Errorf("added = %+v", c)
+	}
+	if c.Events[0].Category.Name != "Концерты" || c.Events[0].Initiator.Name != "Автор Событий" {
+		t.Errorf("event = %+v", c.Events[0])
+	}
+
+	// An empty compilation has an empty, not missing, list of events.
+	empty, err := s.Add(ctx, compilation.Draft{Title: "Пустая"})
+	if err != nil || empty.Events == nil || len(empty.Events) != 0 {
+		t.Errorf("empty = %+v, %v", empty, err)
+	}
+
+	// Title is unique ignoring case; events must exist and be published.
+	_, err = s.Add(ctx, compilation.Draft{Title: "ЛЕТНИЕ КОНЦЕРТЫ"})
+	wantKind(t, err, apperr.Conflict)
+	_, err = s.Add(ctx, compilation.Draft{Title: "Новая", EventIDs: []int64{early, 9999}})
+	wantKind(t, err, apperr.NotFound)
+	_, err = s.Add(ctx, compilation.Draft{Title: "Новая", EventIDs: []int64{draft.ID}})
+	wantKind(t, err, apperr.Conflict)
+	if _, err := s.Get(ctx, c.ID+2); err == nil {
+		t.Error("a failed Add left a compilation behind")
+	}
+
+	// Update: partial, replaces the set of events, keeps the rest.
+	title := "Осенние концерты"
+	updated, err := s.Update(ctx, c.ID, compilation.Change{Title: &title})
+	if err != nil || updated.Title != title || !updated.Pinned || len(updated.Events) != 2 {
+		t.Errorf("renamed = %+v, %v", updated, err)
+	}
+	unpin, only := false, []int64{late}
+	updated, err = s.Update(ctx, c.ID, compilation.Change{Pinned: &unpin, EventIDs: &only})
+	if err != nil || updated.Pinned || !slices.Equal(titles(updated), []string{"Позже"}) || updated.Title != title {
+		t.Errorf("changed = %+v, %v", updated, err)
+	}
+	none := []int64{}
+	if updated, err = s.Update(ctx, c.ID, compilation.Change{EventIDs: &none}); err != nil || len(updated.Events) != 0 {
+		t.Errorf("cleared = %+v, %v", updated, err)
+	}
+	taken := "пустая"
+	_, err = s.Update(ctx, c.ID, compilation.Change{Title: &taken})
+	wantKind(t, err, apperr.Conflict)
+	_, err = s.Update(ctx, c.ID, compilation.Change{EventIDs: &[]int64{draft.ID}})
+	wantKind(t, err, apperr.Conflict)
+	_, err = s.Update(ctx, 9999, compilation.Change{Title: &title})
+	wantKind(t, err, apperr.NotFound)
+	if got, _ := s.Get(ctx, c.ID); len(got.Events) != 0 {
+		t.Errorf("a failed Update changed the events: %+v", got)
+	}
+
+	// List.
+	if _, err := s.Update(ctx, c.ID, compilation.Change{EventIDs: &[]int64{early, late}}); err != nil {
+		t.Fatal(err)
+	}
+	pinned, others := true, false
+	pin := true
+	if _, err := s.Update(ctx, empty.ID, compilation.Change{Pinned: &pin}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(ctx, c.ID, compilation.Change{Pinned: &others}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := s.List(ctx, nil, paging.Page{Size: 10})
+	if err != nil || len(all) != 2 || len(all[0].Events) != 2 || all[1].Events == nil {
+		t.Errorf("all = %+v, %v", all, err)
+	}
+	if got, _ := s.List(ctx, &pinned, paging.Page{Size: 10}); len(got) != 1 || got[0].ID != empty.ID {
+		t.Errorf("pinned = %+v", got)
+	}
+	if got, _ := s.List(ctx, &others, paging.Page{Size: 10}); len(got) != 1 || got[0].ID != c.ID {
+		t.Errorf("not pinned = %+v", got)
+	}
+	if got, _ := s.List(ctx, nil, paging.Page{From: 1, Size: 1}); len(got) != 1 || got[0].ID != empty.ID {
+		t.Errorf("second page = %+v", got)
+	}
+
+	// Delete removes the compilation and keeps the events.
+	if err := s.Delete(ctx, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantKind(t, s.Delete(ctx, c.ID), apperr.NotFound)
+	_, err = s.Get(ctx, c.ID)
+	wantKind(t, err, apperr.NotFound)
+	if _, err := f.events.Get(ctx, early); err != nil {
+		t.Errorf("the event went with the compilation: %v", err)
+	}
 }

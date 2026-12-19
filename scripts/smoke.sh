@@ -87,6 +87,16 @@ curl -fsS -X PATCH "$main/users/1/events/1/requests" -H 'Content-Type: applicati
 curl -fsS "$main/events/1" | grep -q '"confirmedRequests":1'
 expect 200 status -X PATCH "$main/users/$guest_id/requests/1/cancel"
 
+echo "== compilations"
+expect 201 status -X POST "$main/admin/compilations" -H 'Content-Type: application/json' -d '{"title":"Летние концерты","pinned":true,"events":[1]}'
+expect 409 status -X POST "$main/admin/compilations" -H 'Content-Type: application/json' -d '{"title":"ЛЕТНИЕ КОНЦЕРТЫ"}'
+expect 404 status -X POST "$main/admin/compilations" -H 'Content-Type: application/json' -d '{"title":"Другая","events":[999]}'
+curl -fsS "$main/compilations?pinned=true" | grep -q 'Концерт в парке'
+expect 200 status "$main/compilations/1"
+expect 204 status -X DELETE "$main/admin/compilations/1"
+expect 404 status "$main/compilations/1"
+expect 200 status "$main/events/1"
+
 expect 409 status -X DELETE "$main/admin/categories/1"
 expect 409 status -X DELETE "$main/admin/users/1"
 expect 409 status -X DELETE "$main/admin/users/$guest_id"
