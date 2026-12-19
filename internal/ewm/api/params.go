@@ -1,12 +1,14 @@
 package api
 
 import (
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/EvgenEng/ewm-go/internal/apperr"
+	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
@@ -83,4 +85,27 @@ func queryTime(r *http.Request, name string) (*time.Time, error) {
 		return nil, err
 	}
 	return &t, nil
+}
+
+// queryBool reads an optional boolean parameter; nil means it was absent.
+func queryBool(r *http.Request, name string) (*bool, error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return nil, nil //nolint:nilnil // absence is a valid, distinct answer
+	}
+	b, err := strconv.ParseBool(raw)
+	if err != nil {
+		return nil, apperr.New(apperr.Invalid, "%s: must be true or false", name)
+	}
+	return &b, nil
+}
+
+// visitOf describes a request for the statistics: the address that was asked
+// for and who asked.
+func visitOf(r *http.Request) event.Visit {
+	ip, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		ip = r.RemoteAddr
+	}
+	return event.Visit{URI: r.URL.Path, IP: ip}
 }

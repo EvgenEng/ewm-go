@@ -81,6 +81,7 @@ type fixture struct {
 	users      *fakeUsers
 	categories *fakeCategories
 	events     *fakeEvents
+	statsURL   string
 }
 
 func newFixture(t *testing.T, db api.Pinger) *fixture {

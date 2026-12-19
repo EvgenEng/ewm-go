@@ -32,7 +32,7 @@ done
 
 echo "== stats-service"
 curl -fsS -X POST "$stats/hit" -H 'Content-Type: application/json' \
-  -d '{"app":"ewm-main-service","uri":"/events/1","ip":"192.163.0.1","timestamp":"2022-09-06 11:00:23"}'
+  -d '{"app":"ewm-main-service","uri":"/pages/1","ip":"192.163.0.1","timestamp":"2022-09-06 11:00:23"}'
 echo
 result=$(curl -fsS -G "$stats/stats" \
   --data-urlencode 'start=2022-09-01 00:00:00' \
@@ -63,6 +63,16 @@ curl -fsS "$main/users/1/events/1" | grep -q '"state":"PENDING"'
 expect 200 status -X PATCH "$main/admin/events/1" -H 'Content-Type: application/json' -d '{"stateAction":"PUBLISH_EVENT"}'
 expect 409 status -X PATCH "$main/admin/events/1" -H 'Content-Type: application/json' -d '{"stateAction":"REJECT_EVENT"}'
 curl -fsS "$main/admin/events?states=PUBLISHED" | grep -q '"state":"PUBLISHED"'
+
+echo "== public events and views"
+expect 200 status "$main/events"
+curl -fsS "$main/events/1" | grep -q '"views":1'
+curl -fsS "$main/events?text=%D0%BA%D0%BE%D0%BD%D1%86%D0%B5%D1%80%D1%82&sort=VIEWS" | grep -q 'Концерт в парке'
+expect 400 status "$main/events?sort=POPULAR"
+# a visit of the public page is in the statistics of the other service
+curl -fsS -G "$stats/stats" --data-urlencode 'start=2000-01-01 00:00:00' --data-urlencode 'end=2100-01-01 00:00:00' \
+  --data-urlencode 'uris=/events/1' | grep -q '"uri":"/events/1"'
+
 expect 409 status -X DELETE "$main/admin/categories/1"
 expect 409 status -X DELETE "$main/admin/users/1"
 

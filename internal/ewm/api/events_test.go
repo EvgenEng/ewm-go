@@ -22,6 +22,9 @@ type fakeEvents struct {
 	userAction      event.UserAction
 	adminAction     event.AdminAction
 	filter          event.AdminFilter
+	publicFilter    event.PublicFilter
+	sortBy          event.Sort
+	visit           event.Visit
 	page            paging.Page
 }
 
@@ -268,5 +271,77 @@ func TestUpdateAdminEvent(t *testing.T) {
 	}
 	if resp := f.do(t, http.MethodPatch, "/admin/events/3", `{"stateAction":"CANCEL_REVIEW"}`); resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("user action: status = %d, want 400", resp.StatusCode)
+	}
+}
+
+func (f *fakeEvents) SearchPublic(_ context.Context, flt event.PublicFilter, sortBy event.Sort, page paging.Page, v event.Visit) ([]event.Event, error) {
+	f.publicFilter, f.sortBy, f.page, f.visit = flt, sortBy, page, v
+	e := sampleEvent()
+	e.State, e.Views = event.Published, 4
+	return []event.Event{e}, f.err
+}
+
+func (f *fakeEvents) GetPublic(_ context.Context, id int64, v event.Visit) (event.Event, error) {
+	f.eventID, f.visit = id, v
+	e := sampleEvent()
+	e.State, e.PublishedOn, e.Views = event.Published, sampleDate.Add(-time.Hour), 4
+	return e, f.err
+}
+
+func TestSearchPublicEvents(t *testing.T) {
+	f := newFixture(t, fakePinger{})
+	url := "/events?text=%D0%BA%D0%BE%D0%BD%D1%86%D0%B5%D1%80%D1%82&categories=1,2&paid=true&onlyAvailable=true" +
+		"&rangeStart=2031-01-01%2000:00:00&rangeEnd=2031-12-31%2023:59:59&sort=VIEWS&from=1&size=3"
+	resp := f.do(t, http.MethodGet, url, "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	list := decode[[]map[string]any](t, resp)
+	if len(list) != 1 || list[0]["views"] != float64(4) {
+		t.Errorf("list = %v", list)
+	}
+	flt := f.events.publicFilter
+	if flt.Text != "концерт" || len(flt.Categories) != 2 || flt.Paid == nil || !*flt.Paid || !flt.OnlyAvailable ||
+		flt.RangeStart == nil || flt.RangeEnd == nil {
+		t.Errorf("filter = %+v", flt)
+	}
+	if f.events.sortBy != event.ByViews || f.events.page != (paging.Page{From: 1, Size: 3}) {
+		t.Errorf("sort=%q page=%+v", f.events.sortBy, f.events.page)
+	}
+	if f.events.visit.URI != "/events" || f.events.visit.IP != "127.0.0.1" {
+		t.Errorf("visit = %+v", f.events.visit)
+	}
+
+	f.do(t, http.MethodGet, "/events", "")
+	if f.events.sortBy != event.ByEventDate || f.events.publicFilter.Paid != nil || f.events.publicFilter.OnlyAvailable {
+		t.Errorf("defaults: sort=%q filter=%+v", f.events.sortBy, f.events.publicFilter)
+	}
+
+	for _, q := range []string{"sort=RANDOM", "paid=maybe", "onlyAvailable=2", "categories=x", "rangeStart=вчера", "size=0"} {
+		if resp := f.do(t, http.MethodGet, "/events?"+q, ""); resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400", q, resp.StatusCode)
+		}
+	}
+}
+
+func TestGetPublicEvent(t *testing.T) {
+	f := newFixture(t, fakePinger{})
+	resp := f.do(t, http.MethodGet, "/events/3", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	body := decode[map[string]any](t, resp)
+	if body["state"] != "PUBLISHED" || body["publishedOn"] != "2031-05-01 17:30:00" || body["views"] != float64(4) {
+		t.Errorf("body = %v", body)
+	}
+	if f.events.eventID != 3 || f.events.visit.URI != "/events/3" {
+		t.Errorf("service saw event=%d visit=%+v", f.events.eventID, f.events.visit)
+	}
+	if resp := f.do(t, http.MethodGet, "/events/x", ""); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("bad id: status = %d, want 400", resp.StatusCode)
+	}
+	f.events.err = apperr.New(apperr.NotFound, "no")
+	if resp := f.do(t, http.MethodGet, "/events/3", ""); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("status = %d, want 404", resp.StatusCode)
 	}
 }

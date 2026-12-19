@@ -38,6 +38,8 @@ type Events interface {
 	UpdateByUser(ctx context.Context, userID, eventID int64, p event.Patch, a event.UserAction) (event.Event, error)
 	Search(ctx context.Context, f event.AdminFilter, page paging.Page) ([]event.Event, error)
 	UpdateByAdmin(ctx context.Context, eventID int64, p event.Patch, a event.AdminAction) (event.Event, error)
+	SearchPublic(ctx context.Context, f event.PublicFilter, sort event.Sort, page paging.Page, v event.Visit) ([]event.Event, error)
+	GetPublic(ctx context.Context, id int64, v event.Visit) (event.Event, error)
 }
 
 // Pinger reports whether a dependency is reachable.
@@ -76,6 +78,9 @@ func New(users Users, categories Categories, events Events, db Pinger, log *slog
 
 	mux.HandleFunc("GET /admin/events", h.searchEvents)
 	mux.HandleFunc("PATCH /admin/events/{eventId}", h.updateAdminEvent)
+
+	mux.HandleFunc("GET /events", h.searchPublicEvents)
+	mux.HandleFunc("GET /events/{id}", h.getPublicEvent)
 
 	mux.HandleFunc("GET /healthz", h.health)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -215,4 +216,46 @@ func translateEvent(err error, e event.Event) error {
 		}
 	}
 	return err
+}
+
+// Only published events are public. The text is matched as a plain substring,
+// ignoring case, so its LIKE wildcards are escaped by likePattern.
+const searchPublicEvents = selectEvents + `
+WHERE e.state = 'PUBLISHED'
+  AND ($1::text IS NULL OR e.annotation ILIKE $1 OR e.description ILIKE $1)
+  AND ($2::bigint[] IS NULL OR e.category_id = ANY($2))
+  AND ($3::boolean IS NULL OR e.paid = $3)
+  AND ($4::timestamptz IS NULL OR e.event_date >= $4)
+  AND ($5::timestamptz IS NULL OR e.event_date <= $5)
+ORDER BY e.event_date, e.id
+LIMIT $6 OFFSET $7`
+
+// SearchPublic returns the published events that match f, soonest first.
+//
+// f.OnlyAvailable has no effect yet: no one can take a place before
+// participation requests exist, so every event has free places.
+func (s *EventStore) SearchPublic(ctx context.Context, f event.PublicFilter, page *paging.Page) ([]event.Event, error) {
+	var pattern *string
+	if f.Text != "" {
+		p := likePattern(f.Text)
+		pattern = &p
+	}
+	// LIMIT NULL and OFFSET 0 mean "everything".
+	var limit *int
+	offset := 0
+	if page != nil {
+		limit, offset = &page.Size, page.From
+	}
+	rows, err := s.pool.Query(ctx, searchPublicEvents,
+		pattern, idList(f.Categories), f.Paid, f.RangeStart, f.RangeEnd, limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("query events: %w", err)
+	}
+	return collectEvents(rows)
+}
+
+// likePattern turns text into a LIKE pattern that matches it anywhere.
+func likePattern(text string) string {
+	escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(text)
+	return "%" + escaped + "%"
 }

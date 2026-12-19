@@ -36,14 +36,14 @@ func newSpec(migrate func(context.Context, *pgxpool.Pool) error) service.Spec {
 		Name:        "test-service",
 		DefaultAddr: ":0",
 		Migrate:     migrate,
-		Handler: func(pool *pgxpool.Pool, _ *slog.Logger) http.Handler {
+		Handler: func(pool *pgxpool.Pool, _ *slog.Logger) (http.Handler, error) {
 			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if err := pool.Ping(r.Context()); err != nil {
 					http.Error(w, err.Error(), http.StatusServiceUnavailable)
 					return
 				}
 				_, _ = io.WriteString(w, "pong")
-			})
+			}), nil
 		},
 	}
 }
@@ -133,6 +133,20 @@ func TestRunStartupFailures(t *testing.T) {
 		}), newSpec(ok))
 		if err == nil || !strings.Contains(err.Error(), "listen") {
 			t.Errorf("err = %v, want a listen error", err)
+		}
+	})
+
+	t.Run("handler failure", func(t *testing.T) {
+		boom := errors.New("bad setting")
+		spec := newSpec(ok)
+		spec.Handler = func(*pgxpool.Pool, *slog.Logger) (http.Handler, error) { return nil, boom }
+		err := service.Run(context.Background(), environment(map[string]string{
+			"DATABASE_URL": pgtest.Schema(t),
+			"HTTP_ADDR":    freeAddr(t),
+			"LOG_LEVEL":    "error",
+		}), spec)
+		if !errors.Is(err, boom) {
+			t.Errorf("err = %v, want the handler error", err)
 		}
 	})
 }

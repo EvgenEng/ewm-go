@@ -38,7 +38,7 @@ var spec = service.Spec{
 	Name:        "stats-service",
 	DefaultAddr: ":9090",
 	Migrate:     postgres.Migrate,
-	Handler: func(pool *pgxpool.Pool, log *slog.Logger) http.Handler {
-		return api.New(stats.NewService(postgres.New(pool)), pool, log)
+	Handler: func(pool *pgxpool.Pool, log *slog.Logger) (http.Handler, error) {
+		return api.New(stats.NewService(postgres.New(pool)), pool, log), nil
 	},
 }

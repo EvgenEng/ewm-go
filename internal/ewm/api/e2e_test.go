@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,23 +15,38 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/postgres"
+	"github.com/EvgenEng/ewm-go/internal/ewm/statsclient"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
 	"github.com/EvgenEng/ewm-go/internal/pgdb/pgtest"
+	"github.com/EvgenEng/ewm-go/internal/stats"
+	statsapi "github.com/EvgenEng/ewm-go/internal/stats/api"
+	statspg "github.com/EvgenEng/ewm-go/internal/stats/postgres"
 )
 
-// newE2E serves the real services over a real database.
+// newE2E serves the real main service over a real database, together with a
+// real stats-service on a database of its own.
 func newE2E(t *testing.T) *fixture {
 	t.Helper()
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	statsPool := pgtest.New(t, statspg.Migrate)
+	statsSrv := httptest.NewServer(statsapi.New(stats.NewService(statspg.New(statsPool)), statsPool, log))
+	t.Cleanup(statsSrv.Close)
+	statsClient, err := statsclient.New(statsSrv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	pool := pgtest.New(t, postgres.Migrate)
 	handler := api.New(
 		user.NewService(postgres.NewUserStore(pool)),
 		category.NewService(postgres.NewCategoryStore(pool)),
-		event.NewService(postgres.NewEventStore(pool)),
+		event.NewService(postgres.NewEventStore(pool), event.WithStats(statsClient)),
 		pool, slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return &fixture{srv: srv}
+	return &fixture{srv: srv, statsURL: statsSrv.URL}
 }
 
 func (f *fixture) expect(t *testing.T, want int, method, path, body string) map[string]any {
@@ -232,4 +248,114 @@ func TestEndToEndEvents(t *testing.T) {
 		t.Errorf("rejected = %v", rejected)
 	}
 	f.expect(t, http.StatusConflict, http.MethodPatch, fmt.Sprintf("/admin/events/%d", second), `{"stateAction":"PUBLISH_EVENT"}`)
+}
+
+func TestEndToEndPublicEvents(t *testing.T) {
+	f := newE2E(t)
+
+	author := idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, "/admin/users",
+		`{"name":"Иван Петров","email":"ivan@example.com"}`))
+	music := idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, "/admin/categories", `{"name":"Музыка"}`))
+	art := idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, "/admin/categories", `{"name":"Искусство"}`))
+
+	create := func(title string, cat int64, paid bool, date string) int64 {
+		body := fmt.Sprintf(`{"title":%q,"annotation":"Аннотация события %s, подробная","description":"Описание события %s, подробное",
+			"category":%d,"eventDate":%q,"location":{"lat":1,"lon":2},"paid":%t}`, title, title, title, cat, date, paid)
+		return idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, fmt.Sprintf("/users/%d/events", author), body))
+	}
+	publish := func(id int64) {
+		f.expect(t, http.StatusOK, http.MethodPatch, fmt.Sprintf("/admin/events/%d", id), `{"stateAction":"PUBLISH_EVENT"}`)
+	}
+	rock := create("Рок", music, true, "2031-05-01 18:00:00")
+	expo := create("Выставка", art, false, "2031-05-02 18:00:00")
+	jazz := create("Джаз", music, true, "2031-05-03 18:00:00")
+	draft := create("Черновик", music, true, "2031-05-04 18:00:00")
+	past := create("Старое", music, false, "2031-05-05 18:00:00")
+	publish(rock)
+	publish(expo)
+	publish(jazz)
+	publish(past)
+
+	list := func(query string) []map[string]any {
+		t.Helper()
+		resp := f.do(t, http.MethodGet, "/events"+query, "")
+		if resp.StatusCode != http.StatusOK {
+			raw, _ := io.ReadAll(resp.Body)
+			t.Fatalf("GET /events%s = %d: %s", query, resp.StatusCode, raw)
+		}
+		return decode[[]map[string]any](t, resp)
+	}
+	idsOf := func(events []map[string]any) []int64 {
+		var out []int64
+		for _, e := range events {
+			out = append(out, int64(e["id"].(float64)))
+		}
+		return out
+	}
+
+	// Drafts never show up, and the list is in the order of dates.
+	if got := idsOf(list("")); !slices.Equal(got, []int64{rock, expo, jazz, past}) {
+		t.Errorf("all = %v", got)
+	}
+	if got := idsOf(list("?paid=false")); !slices.Equal(got, []int64{expo, past}) {
+		t.Errorf("free = %v", got)
+	}
+	if got := idsOf(list(fmt.Sprintf("?categories=%d&text=%%D0%%B4%%D0%%B6%%D0%%B0%%D0%%B7", music))); !slices.Equal(got, []int64{jazz}) {
+		t.Errorf("text = %v", got)
+	}
+	if got := idsOf(list("?rangeStart=2031-05-02%2000:00:00&rangeEnd=2031-05-03%2023:59:59")); !slices.Equal(got, []int64{expo, jazz}) {
+		t.Errorf("range = %v", got)
+	}
+	if got := idsOf(list("?from=1&size=2")); !slices.Equal(got, []int64{expo, jazz}) {
+		t.Errorf("page = %v", got)
+	}
+	f.expect(t, http.StatusBadRequest, http.MethodGet, "/events?rangeStart=2031-02-01%2000:00:00&rangeEnd=2031-01-01%2000:00:00", "")
+
+	// A draft is not found, and asking for it is not a visit.
+	f.expect(t, http.StatusNotFound, http.MethodGet, fmt.Sprintf("/events/%d", draft), "")
+	f.expect(t, http.StatusNotFound, http.MethodGet, "/events/9999", "")
+
+	// The first visitor sees one view; the same address coming again is not
+	// a new visitor.
+	one := fmt.Sprintf("/events/%d", jazz)
+	for range 3 {
+		got := f.expect(t, http.StatusOK, http.MethodGet, one, "")
+		if got["views"] != float64(1) || got["state"] != "PUBLISHED" || got["publishedOn"] == nil {
+			t.Errorf("event = %v", got)
+		}
+	}
+
+	// Another visitor, as seen by stats-service, raises the views of the expo.
+	resp, err := http.Post(f.statsURL+"/hit", "application/json", strings.NewReader(
+		fmt.Sprintf(`{"app":"ewm-main-service","uri":"/events/%d","ip":"192.168.5.5","timestamp":%q}`,
+			expo, time.Now().UTC().Format("2006-01-02 15:04:05"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	f.expect(t, http.StatusOK, http.MethodGet, fmt.Sprintf("/events/%d", expo), "") // 2 different visitors
+
+	// Both hits above and the visits of the list requests are in the statistics.
+	byViews := list("?sort=VIEWS")
+	if got := idsOf(byViews); !slices.Equal(got[:2], []int64{expo, jazz}) {
+		t.Errorf("by views = %v", got)
+	}
+	if byViews[0]["views"] != float64(2) || byViews[1]["views"] != float64(1) || byViews[3]["views"] != float64(0) {
+		t.Errorf("views = %v", byViews)
+	}
+	if got := idsOf(list("?sort=VIEWS&from=1&size=2")); !slices.Equal(got, []int64{jazz, rock}) {
+		t.Errorf("second page by views = %v", got)
+	}
+	f.expect(t, http.StatusBadRequest, http.MethodGet, "/events?sort=POPULAR", "")
+
+	// The statistics hold the visits of the public pages and nothing else.
+	statsResp, err := http.Get(f.statsURL + "/stats?start=2000-01-01%2000:00:00&end=2100-01-01%2000:00:00&uris=/events")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer statsResp.Body.Close()
+	rows := decode[[]map[string]any](t, statsResp)
+	if len(rows) != 1 || rows[0]["hits"].(float64) < 1 {
+		t.Errorf("stats for /events = %v", rows)
+	}
 }

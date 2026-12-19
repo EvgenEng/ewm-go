@@ -363,3 +363,69 @@ func adminFilter(r *http.Request) (event.AdminFilter, error) {
 	f.RangeEnd, err = queryTime(r, "rangeEnd")
 	return f, err
 }
+
+func (h *Handler) searchPublicEvents(w http.ResponseWriter, r *http.Request) {
+	filter, err := publicFilter(r)
+	if err != nil {
+		httpx.Fail(h.log, w, r, err)
+		return
+	}
+	sortBy, err := event.ParseSort(r.URL.Query().Get("sort"))
+	if err != nil {
+		httpx.Fail(h.log, w, r, err)
+		return
+	}
+	page, err := queryPage(r)
+	if err != nil {
+		httpx.Fail(h.log, w, r, err)
+		return
+	}
+	events, err := h.events.SearchPublic(r.Context(), filter, sortBy, page, visitOf(r))
+	if err != nil {
+		httpx.Fail(h.log, w, r, err)
+		return
+	}
+	out := make([]eventShort, len(events))
+	for i, e := range events {
+		out[i] = toEventShort(e)
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, out)
+}
+
+func (h *Handler) getPublicEvent(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		httpx.Fail(h.log, w, r, err)
+		return
+	}
+	e, err := h.events.GetPublic(r.Context(), id, visitOf(r))
+	if err != nil {
+		httpx.Fail(h.log, w, r, err)
+		return
+	}
+	httpx.WriteJSON(w, r, http.StatusOK, toEventFull(e))
+}
+
+// publicFilter reads the search parameters of GET /events.
+func publicFilter(r *http.Request) (event.PublicFilter, error) {
+	f := event.PublicFilter{Text: r.URL.Query().Get("text")}
+	var err error
+	if f.Categories, err = queryIDs(r, "categories"); err != nil {
+		return f, err
+	}
+	if f.Paid, err = queryBool(r, "paid"); err != nil {
+		return f, err
+	}
+	if f.RangeStart, err = queryTime(r, "rangeStart"); err != nil {
+		return f, err
+	}
+	if f.RangeEnd, err = queryTime(r, "rangeEnd"); err != nil {
+		return f, err
+	}
+	available, err := queryBool(r, "onlyAvailable")
+	if err != nil {
+		return f, err
+	}
+	f.OnlyAvailable = available != nil && *available
+	return f, nil
+}

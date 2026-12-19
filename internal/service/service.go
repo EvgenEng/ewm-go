@@ -25,8 +25,9 @@ type Spec struct {
 	DefaultAddr string
 	// Migrate brings the database schema up to date.
 	Migrate func(ctx context.Context, pool *pgxpool.Pool) error
-	// Handler builds the HTTP handler on top of the database pool.
-	Handler func(pool *pgxpool.Pool, log *slog.Logger) http.Handler
+	// Handler builds the HTTP handler on top of the database pool. An error
+	// stops the start, so a wrong setting is noticed at once.
+	Handler func(pool *pgxpool.Pool, log *slog.Logger) (http.Handler, error)
 }
 
 // dbWait is how long a starting service waits for its database.
@@ -52,8 +53,12 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 		return err
 	}
 
+	handler, err := spec.Handler(pool, log)
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
-		Handler:           spec.Handler(pool, log),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,

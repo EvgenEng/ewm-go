@@ -565,3 +565,79 @@ func TestDeleteOfUserAndCategoryWithEventsIsAConflict(t *testing.T) {
 	wantKind(t, f.users.Delete(ctx, f.author.ID), apperr.Conflict)
 	wantKind(t, f.cats.Delete(ctx, f.category.ID), apperr.Conflict)
 }
+
+func TestEventSearchPublic(t *testing.T) {
+	ctx := context.Background()
+	f := newEventFixture(t)
+	cat2, err := f.cats.Add(ctx, mustCategory(t, "Выставки"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	add := func(title, annotation, description string, day int, mutate func(*event.Event)) {
+		e := f.newEvent(title, eventDate.AddDate(0, 0, day))
+		e.Annotation, e.Description = annotation, description
+		e.State, e.PublishedOn = event.Published, eventDate.Add(-24*time.Hour)
+		if mutate != nil {
+			mutate(&e)
+		}
+		if _, err := f.events.Add(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("раз", "Рок-фестиваль в парке", "Живая музыка весь день", 0, nil)
+	add("два", "Выставка картин", "Современная живопись, скидка 50% для студентов", 1, func(e *event.Event) {
+		e.Category.ID = cat2.ID
+		e.Paid = false
+	})
+	add("три", "Лекция о звёздах", "Приходите узнать о ЖИВЫХ звёздах", 2, nil)
+	add("четыре", "Лекция на чёрновике", "Ещё не одобрена модератором", 3, func(e *event.Event) { e.State, e.PublishedOn = event.Pending, time.Time{} })
+	add("пять", "Концерт под_дождём", "Акустика", 4, nil)
+
+	titles := func(events []event.Event) []string {
+		var out []string
+		for _, e := range events {
+			out = append(out, e.Title)
+		}
+		return out
+	}
+	yes, no := true, false
+	day := func(n int) *time.Time { d := eventDate.AddDate(0, 0, n); return &d }
+
+	tests := []struct {
+		name   string
+		filter event.PublicFilter
+		want   []string
+	}{
+		{"only published", event.PublicFilter{}, []string{"раз", "два", "три", "пять"}},
+		{"text in annotation, any case", event.PublicFilter{Text: "РОК-ФЕСТИВАЛЬ"}, []string{"раз"}},
+		{"text in description, any case", event.PublicFilter{Text: "живые"}, nil},
+		{"text matches a part of a word", event.PublicFilter{Text: "живы"}, []string{"три"}},
+		{"percent sign is not a wildcard", event.PublicFilter{Text: "50%"}, []string{"два"}},
+		{"lone percent matches only itself", event.PublicFilter{Text: "%"}, []string{"два"}},
+		{"underscore is not a wildcard", event.PublicFilter{Text: "под_дождём"}, []string{"пять"}},
+		{"underscore does not match a letter", event.PublicFilter{Text: "под дождём"}, nil},
+		{"backslash is literal", event.PublicFilter{Text: `\`}, nil},
+		{"category", event.PublicFilter{Categories: []int64{cat2.ID}}, []string{"два"}},
+		{"paid", event.PublicFilter{Paid: &yes}, []string{"раз", "три", "пять"}},
+		{"free", event.PublicFilter{Paid: &no}, []string{"два"}},
+		{"range", event.PublicFilter{RangeStart: day(1), RangeEnd: day(2)}, []string{"два", "три"}},
+		{"nothing found", event.PublicFilter{Text: "несуществующее"}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := f.events.SearchPublic(ctx, tt.filter, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(titles(got), tt.want) {
+				t.Errorf("titles = %v, want %v", titles(got), tt.want)
+			}
+		})
+	}
+
+	page, err := f.events.SearchPublic(ctx, event.PublicFilter{}, &paging.Page{From: 1, Size: 2})
+	if err != nil || !slices.Equal(titles(page), []string{"два", "три"}) {
+		t.Errorf("page = %v, %v", titles(page), err)
+	}
+}

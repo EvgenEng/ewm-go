@@ -17,6 +17,7 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/postgres"
+	"github.com/EvgenEng/ewm-go/internal/ewm/statsclient"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
 	"github.com/EvgenEng/ewm-go/internal/service"
 )
@@ -29,23 +30,35 @@ func realMain() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := service.Run(ctx, os.Getenv, spec); err != nil {
+	if err := service.Run(ctx, os.Getenv, newSpec(os.Getenv)); err != nil {
 		fmt.Fprintln(os.Stderr, "main-service:", err)
 		return 1
 	}
 	return 0
 }
 
-var spec = service.Spec{
-	Name:        "main-service",
-	DefaultAddr: ":8080",
-	Migrate:     postgres.Migrate,
-	Handler: func(pool *pgxpool.Pool, log *slog.Logger) http.Handler {
-		return api.New(
-			user.NewService(postgres.NewUserStore(pool)),
-			category.NewService(postgres.NewCategoryStore(pool)),
-			event.NewService(postgres.NewEventStore(pool)),
-			pool, log,
-		)
-	},
+func newSpec(getenv func(string) string) service.Spec {
+	return service.Spec{
+		Name:        "main-service",
+		DefaultAddr: ":8080",
+		Migrate:     postgres.Migrate,
+		Handler: func(pool *pgxpool.Pool, log *slog.Logger) (http.Handler, error) {
+			opts := []event.Option{event.WithLogger(log)}
+			if url := getenv("STATS_SERVICE_URL"); url != "" {
+				stats, err := statsclient.New(url)
+				if err != nil {
+					return nil, fmt.Errorf("STATS_SERVICE_URL: %w", err)
+				}
+				opts = append(opts, event.WithStats(stats))
+			} else {
+				log.Warn("STATS_SERVICE_URL is not set: visits are not counted and views are always 0")
+			}
+			return api.New(
+				user.NewService(postgres.NewUserStore(pool)),
+				category.NewService(postgres.NewCategoryStore(pool)),
+				event.NewService(postgres.NewEventStore(pool), opts...),
+				pool, log,
+			), nil
+		},
+	}
 }
