@@ -16,6 +16,7 @@ import (
 
 	"github.com/EvgenEng/ewm-go/internal/apperr"
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/comment"
 	"github.com/EvgenEng/ewm-go/internal/ewm/compilation"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
@@ -992,4 +993,132 @@ func TestCompilations(t *testing.T) {
 	if _, err := f.events.Get(ctx, early); err != nil {
 		t.Errorf("the event went with the compilation: %v", err)
 	}
+}
+
+func TestComments(t *testing.T) {
+	ctx := context.Background()
+	f := newEventFixture(t)
+	s := postgres.NewCommentStore(f.pool)
+
+	published := f.newEvent("Концерт", eventDate)
+	published.State, published.PublishedOn = event.Published, eventDate.Add(-time.Hour)
+	pub, err := f.events.Add(ctx, published)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := published
+	other.Title = "Другой"
+	otherEvent, err := f.events.Add(ctx, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft, err := f.events.Add(ctx, f.newEvent("Черновик", eventDate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest, err := f.users.Add(ctx, mustUser(t, "Гость Комментатор", "guest@example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	add := func(eventID, authorID int64, msg string, at time.Time) (comment.Comment, error) {
+		return s.Add(ctx, comment.Comment{Event: eventID, Author: comment.Author{ID: authorID}, Message: msg, Created: at})
+	}
+	c1, err := add(pub.ID, guest.ID, "Первый", eventDate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c1.ID == 0 || c1.Author.Name != "Гость Комментатор" || c1.Message != "Первый" || !c1.Created.Equal(eventDate) {
+		t.Errorf("added = %+v", c1)
+	}
+	c2, _ := add(pub.ID, f.author.ID, "Второй", eventDate.Add(time.Hour))
+	c3, _ := add(otherEvent.ID, guest.ID, "Третий", eventDate.Add(2*time.Hour))
+
+	// What can be commented.
+	_, err = add(draft.ID, guest.ID, "Рано", eventDate)
+	wantKind(t, err, apperr.Conflict)
+	_, err = add(9999, guest.ID, "Нет", eventDate)
+	wantKind(t, err, apperr.NotFound)
+	_, err = add(pub.ID, 9999, "Кто я", eventDate)
+	wantKind(t, err, apperr.NotFound)
+	if !strings.Contains(err.Error(), "user") {
+		t.Errorf("err = %v, want it to name the user", err)
+	}
+
+	// Lists.
+	page := paging.Page{Size: 10}
+	messages := func(filter comment.Filter) []string {
+		t.Helper()
+		list, err := s.List(ctx, filter, page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, c := range list {
+			out = append(out, c.Message)
+		}
+		return out
+	}
+	hour := func(n int) *time.Time { d := eventDate.Add(time.Duration(n) * time.Hour); return &d }
+	for name, tt := range map[string]struct {
+		filter comment.Filter
+		want   []string
+	}{
+		"all":        {comment.Filter{}, []string{"Первый", "Второй", "Третий"}},
+		"by event":   {comment.Filter{Events: []int64{pub.ID}}, []string{"Первый", "Второй"}},
+		"by author":  {comment.Filter{Authors: []int64{guest.ID}}, []string{"Первый", "Третий"}},
+		"both":       {comment.Filter{Authors: []int64{guest.ID}, Events: []int64{pub.ID}}, []string{"Первый"}},
+		"range":      {comment.Filter{RangeStart: hour(1), RangeEnd: hour(1)}, []string{"Второй"}},
+		"start only": {comment.Filter{RangeStart: hour(1)}, []string{"Второй", "Третий"}},
+		"end only":   {comment.Filter{RangeEnd: hour(1)}, []string{"Первый", "Второй"}},
+	} {
+		if got := messages(tt.filter); !slices.Equal(got, tt.want) {
+			t.Errorf("%s: %v, want %v", name, got, tt.want)
+		}
+	}
+	if list, _ := s.List(ctx, comment.Filter{}, paging.Page{From: 1, Size: 1}); len(list) != 1 || list[0].ID != c2.ID {
+		t.Errorf("page = %+v", list)
+	}
+
+	// Checks.
+	if err := s.CheckPublished(ctx, pub.ID); err != nil {
+		t.Error(err)
+	}
+	wantKind(t, s.CheckPublished(ctx, draft.ID), apperr.NotFound)
+	wantKind(t, s.CheckPublished(ctx, 9999), apperr.NotFound)
+	if err := s.CheckUser(ctx, guest.ID); err != nil {
+		t.Error(err)
+	}
+	wantKind(t, s.CheckUser(ctx, 9999), apperr.NotFound)
+
+	// The counter on the event.
+	got, err := f.events.Get(ctx, pub.ID)
+	if err != nil || got.CommentsCount != 2 {
+		t.Errorf("CommentsCount = %d, %v", got.CommentsCount, err)
+	}
+
+	// Edit and delete: only the author's own.
+	edited, err := s.Edit(ctx, guest.ID, c1.ID, "Исправленный")
+	if err != nil || edited.Message != "Исправленный" || edited.Author.Name != "Гость Комментатор" || !edited.Created.Equal(eventDate) {
+		t.Errorf("edited = %+v, %v", edited, err)
+	}
+	_, err = s.Edit(ctx, f.author.ID, c1.ID, "Чужой")
+	wantKind(t, err, apperr.NotFound)
+	_, err = s.Edit(ctx, guest.ID, 9999, "Нет")
+	wantKind(t, err, apperr.NotFound)
+	wantKind(t, s.DeleteOwn(ctx, f.author.ID, c1.ID), apperr.NotFound)
+	if err := s.DeleteOwn(ctx, guest.ID, c1.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantKind(t, s.DeleteOwn(ctx, guest.ID, c1.ID), apperr.NotFound)
+	if err := s.Delete(ctx, c3.ID); err != nil {
+		t.Fatal(err)
+	}
+	wantKind(t, s.Delete(ctx, c3.ID), apperr.NotFound)
+	if got := messages(comment.Filter{}); !slices.Equal(got, []string{"Второй"}) {
+		t.Errorf("left = %v", got)
+	}
+
+	// A user with comments cannot be deleted.
+	wantKind(t, f.users.Delete(ctx, f.author.ID), apperr.Conflict)
 }

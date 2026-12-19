@@ -42,7 +42,8 @@ const (
 	e.category_id, c.name, e.initiator_id, u.name,
 	e.lat, e.lon, e.event_date, e.created_on, e.published_on,
 	e.paid, e.participant_limit, e.request_moderation, e.state,
-	(SELECT count(*) FROM requests c WHERE c.event_id = e.id AND c.status = 'CONFIRMED')`
+	(SELECT count(*) FROM requests c WHERE c.event_id = e.id AND c.status = 'CONFIRMED'),
+	(SELECT count(*) FROM comments k WHERE k.event_id = e.id)`
 
 	eventJoins = `
 	JOIN categories c ON c.id = e.category_id
@@ -63,7 +64,7 @@ func scanEvent(row pgx.Row, lead ...any) (event.Event, error) {
 		&e.ID, &e.Title, &e.Annotation, &e.Description,
 		&e.Category.ID, &e.Category.Name, &e.Initiator.ID, &e.Initiator.Name,
 		&e.Location.Lat, &e.Location.Lon, &e.EventDate, &e.CreatedOn, &published,
-		&e.Paid, &e.ParticipantLimit, &e.RequestModeration, &state, &e.ConfirmedRequests,
+		&e.Paid, &e.ParticipantLimit, &e.RequestModeration, &state, &e.ConfirmedRequests, &e.CommentsCount,
 	)...)
 	if err != nil {
 		return event.Event{}, err

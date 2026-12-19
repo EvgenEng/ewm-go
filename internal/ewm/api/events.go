@@ -128,6 +128,7 @@ type eventFull struct {
 	State             event.State `json:"state"`
 	ConfirmedRequests int64       `json:"confirmedRequests"`
 	Views             int64       `json:"views"`
+	CommentsCount     int64       `json:"commentsCount"`
 }
 
 type locationOut struct {
@@ -145,6 +146,7 @@ type eventShort struct {
 	Paid              bool        `json:"paid"`
 	ConfirmedRequests int64       `json:"confirmedRequests"`
 	Views             int64       `json:"views"`
+	CommentsCount     int64       `json:"commentsCount"`
 }
 
 func toEventFull(e event.Event) eventFull {
@@ -164,6 +166,7 @@ func toEventFull(e event.Event) eventFull {
 		State:             e.State,
 		ConfirmedRequests: e.ConfirmedRequests,
 		Views:             e.Views,
+		CommentsCount:     e.CommentsCount,
 	}
 	if !e.PublishedOn.IsZero() {
 		published := httpx.FormatTime(e.PublishedOn)
@@ -183,6 +186,7 @@ func toEventShort(e event.Event) eventShort {
 		Paid:              e.Paid,
 		ConfirmedRequests: e.ConfirmedRequests,
 		Views:             e.Views,
+		CommentsCount:     e.CommentsCount,
 	}
 }
 

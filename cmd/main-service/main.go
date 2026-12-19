@@ -15,6 +15,7 @@ import (
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/api"
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/comment"
 	"github.com/EvgenEng/ewm-go/internal/ewm/compilation"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/postgres"
@@ -62,6 +63,7 @@ func newSpec(getenv func(string) string) service.Spec {
 				events,
 				request.NewService(postgres.NewRequestStore(pool)),
 				compilation.NewService(postgres.NewCompilationStore(pool), events),
+				comment.NewService(postgres.NewCommentStore(pool)),
 				pool, log,
 			), nil
 		},

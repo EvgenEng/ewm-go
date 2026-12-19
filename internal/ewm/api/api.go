@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/comment"
 	"github.com/EvgenEng/ewm-go/internal/ewm/compilation"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
@@ -62,6 +63,17 @@ type Compilations interface {
 	List(ctx context.Context, pinned *bool, page paging.Page) ([]compilation.Compilation, error)
 }
 
+// Comments is what the handlers need from the comment service.
+type Comments interface {
+	Create(ctx context.Context, userID, eventID int64, message string) (comment.Comment, error)
+	Edit(ctx context.Context, userID, id int64, message string) (comment.Comment, error)
+	DeleteOwn(ctx context.Context, userID, id int64) error
+	Delete(ctx context.Context, id int64) error
+	ListByEvent(ctx context.Context, eventID int64, f comment.Filter, page paging.Page) ([]comment.Comment, error)
+	ListByUser(ctx context.Context, userID int64, f comment.Filter, page paging.Page) ([]comment.Comment, error)
+	Search(ctx context.Context, f comment.Filter, page paging.Page) ([]comment.Comment, error)
+}
+
 // Pinger reports whether a dependency is reachable.
 type Pinger interface {
 	Ping(ctx context.Context) error
@@ -74,14 +86,15 @@ type Handler struct {
 	events       Events
 	requests     Requests
 	compilations Compilations
+	comments     Comments
 	db           Pinger
 	log          *slog.Logger
 }
 
 // New returns the http.Handler of the service. db backs the health check.
-func New(users Users, categories Categories, events Events, requests Requests, compilations Compilations, db Pinger, log *slog.Logger) http.Handler {
+func New(users Users, categories Categories, events Events, requests Requests, compilations Compilations, comments Comments, db Pinger, log *slog.Logger) http.Handler {
 	h := &Handler{
-		users: users, categories: categories, events: events, requests: requests, compilations: compilations,
+		users: users, categories: categories, events: events, requests: requests, compilations: compilations, comments: comments,
 		db: db, log: log,
 	}
 
@@ -118,6 +131,14 @@ func New(users Users, categories Categories, events Events, requests Requests, c
 	mux.HandleFunc("DELETE /admin/compilations/{compId}", h.deleteCompilation)
 	mux.HandleFunc("GET /compilations", h.listCompilations)
 	mux.HandleFunc("GET /compilations/{compId}", h.getCompilation)
+
+	mux.HandleFunc("POST /users/{userId}/events/{eventId}/comments", h.createComment)
+	mux.HandleFunc("GET /users/{userId}/comments", h.listUserComments)
+	mux.HandleFunc("PATCH /users/{userId}/comments/{commentId}", h.editComment)
+	mux.HandleFunc("DELETE /users/{userId}/comments/{commentId}", h.deleteOwnComment)
+	mux.HandleFunc("GET /events/{id}/comments", h.listEventComments)
+	mux.HandleFunc("GET /admin/comments", h.searchComments)
+	mux.HandleFunc("DELETE /admin/comments/{commentId}", h.deleteComment)
 
 	mux.HandleFunc("GET /healthz", h.health)
 

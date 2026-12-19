@@ -138,6 +138,9 @@ type Event struct {
 	// service.
 	ConfirmedRequests int64
 	Views             int64
+	// CommentsCount is the number of comments under the event; the store
+	// counts it.
+	CommentsCount int64
 }
 
 // NewInput is the data an author supplies for a new event.

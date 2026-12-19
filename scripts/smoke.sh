@@ -87,6 +87,19 @@ curl -fsS -X PATCH "$main/users/1/events/1/requests" -H 'Content-Type: applicati
 curl -fsS "$main/events/1" | grep -q '"confirmedRequests":1'
 expect 200 status -X PATCH "$main/users/$guest_id/requests/1/cancel"
 
+echo "== comments"
+expect 201 status -X POST "$main/users/$guest_id/events/1/comments" -H 'Content-Type: application/json' -d '{"message":"Отличный концерт!"}'
+expect 400 status -X POST "$main/users/$guest_id/events/1/comments" -H 'Content-Type: application/json' -d '{"message":"да"}'
+expect 404 status -X POST "$main/users/$guest_id/events/999/comments" -H 'Content-Type: application/json' -d '{"message":"Нет такого"}'
+curl -fsS "$main/events/1/comments" | grep -q 'Отличный концерт'
+curl -fsS "$main/events/1" | grep -q '"commentsCount":1'
+expect 404 status -X PATCH "$main/users/1/comments/1" -H 'Content-Type: application/json' -d '{"message":"Подделка"}'
+expect 200 status -X PATCH "$main/users/$guest_id/comments/1" -H 'Content-Type: application/json' -d '{"message":"Лучший концерт!"}'
+curl -fsS "$main/admin/comments?events=1" | grep -q 'Лучший концерт'
+expect 409 status -X DELETE "$main/admin/users/$guest_id"
+expect 204 status -X DELETE "$main/admin/comments/1"
+expect 404 status -X DELETE "$main/users/$guest_id/comments/1"
+
 echo "== compilations"
 expect 201 status -X POST "$main/admin/compilations" -H 'Content-Type: application/json' -d '{"title":"Летние концерты","pinned":true,"events":[1]}'
 expect 409 status -X POST "$main/admin/compilations" -H 'Content-Type: application/json' -d '{"title":"ЛЕТНИЕ КОНЦЕРТЫ"}'

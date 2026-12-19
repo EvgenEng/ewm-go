@@ -13,6 +13,7 @@ import (
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/api"
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/comment"
 	"github.com/EvgenEng/ewm-go/internal/ewm/compilation"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/postgres"
@@ -47,6 +48,7 @@ func newE2E(t *testing.T) *fixture {
 		events,
 		request.NewService(postgres.NewRequestStore(pool)),
 		compilation.NewService(postgres.NewCompilationStore(pool), events),
+		comment.NewService(postgres.NewCommentStore(pool)),
 		pool, slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	srv := httptest.NewServer(handler)
@@ -567,4 +569,91 @@ func TestEndToEndCompilations(t *testing.T) {
 	f.expect(t, http.StatusNotFound, http.MethodDelete, one, "")
 	f.expect(t, http.StatusNotFound, http.MethodGet, fmt.Sprintf("/compilations/%d", id), "")
 	f.expect(t, http.StatusOK, http.MethodGet, fmt.Sprintf("/events/%d", sooner), "")
+}
+
+func TestEndToEndComments(t *testing.T) {
+	f := newE2E(t)
+
+	newUser := func(name, email string) int64 {
+		return idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, "/admin/users",
+			fmt.Sprintf(`{"name":%q,"email":%q}`, name, email)))
+	}
+	author := newUser("Автор Событий", "author@example.com")
+	anna := newUser("Анна Гостья", "anna@example.com")
+	boris := newUser("Борис Гость", "boris@example.com")
+	cat := idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, "/admin/categories", `{"name":"Музыка"}`))
+	newEvent := func(title string, publish bool) int64 {
+		body := fmt.Sprintf(`{"title":%q,"annotation":"Аннотация события %s, подробная","description":"Описание события %s, подробное",
+			"category":%d,"eventDate":"2031-05-01 18:00:00","location":{"lat":1,"lon":2}}`, title, title, title, cat)
+		id := idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, fmt.Sprintf("/users/%d/events", author), body))
+		if publish {
+			f.expect(t, http.StatusOK, http.MethodPatch, fmt.Sprintf("/admin/events/%d", id), `{"stateAction":"PUBLISH_EVENT"}`)
+		}
+		return id
+	}
+	concert, draft := newEvent("Концерт", true), newEvent("Черновик", false)
+	under := func(user, event int64) string { return fmt.Sprintf("/users/%d/events/%d/comments", user, event) }
+	own := func(user, comment int64) string { return fmt.Sprintf("/users/%d/comments/%d", user, comment) }
+
+	// Rules of writing.
+	f.expect(t, http.StatusConflict, http.MethodPost, under(anna, draft), `{"message":"Рано хвалить"}`)
+	f.expect(t, http.StatusNotFound, http.MethodPost, under(anna, 9999), `{"message":"Нет такого"}`)
+	f.expect(t, http.StatusNotFound, http.MethodPost, under(9999, concert), `{"message":"Кто я такой"}`)
+	f.expect(t, http.StatusBadRequest, http.MethodPost, under(anna, concert), `{"message":"да"}`)
+	f.expect(t, http.StatusBadRequest, http.MethodPost, under(anna, concert), `{}`)
+
+	first := f.expect(t, http.StatusCreated, http.MethodPost, under(anna, concert), `{"message":"Отличный концерт!"}`)
+	second := f.expect(t, http.StatusCreated, http.MethodPost, under(boris, concert), `{"message":"Согласен с Анной"}`)
+	if a, _ := first["author"].(map[string]any); a["name"] != "Анна Гостья" || first["event"] != float64(concert) {
+		t.Errorf("first = %v", first)
+	}
+	firstID, secondID := idOf(t, first), idOf(t, second)
+
+	// The count on the event, and the public list in order of writing.
+	if e := f.expect(t, http.StatusOK, http.MethodGet, fmt.Sprintf("/events/%d", concert), ""); e["commentsCount"] != float64(2) {
+		t.Errorf("event = %v", e)
+	}
+	if list := decode[[]map[string]any](t, f.do(t, http.MethodGet, "/events", "")); len(list) != 1 || list[0]["commentsCount"] != float64(2) {
+		t.Errorf("list = %v", list)
+	}
+	comments := decode[[]map[string]any](t, f.do(t, http.MethodGet, fmt.Sprintf("/events/%d/comments", concert), ""))
+	if len(comments) != 2 || comments[0]["message"] != "Отличный концерт!" || comments[1]["message"] != "Согласен с Анной" {
+		t.Errorf("comments = %v", comments)
+	}
+	if page := decode[[]map[string]any](t, f.do(t, http.MethodGet, fmt.Sprintf("/events/%d/comments?from=1&size=1", concert), "")); len(page) != 1 || page[0]["id"] != float64(secondID) {
+		t.Errorf("page = %v", page)
+	}
+	f.expect(t, http.StatusNotFound, http.MethodGet, fmt.Sprintf("/events/%d/comments", draft), "")
+	f.expect(t, http.StatusNotFound, http.MethodGet, "/events/9999/comments", "")
+	f.expect(t, http.StatusBadRequest, http.MethodGet,
+		fmt.Sprintf("/events/%d/comments?rangeStart=2031-02-01%%2000:00:00&rangeEnd=2031-01-01%%2000:00:00", concert), "")
+
+	// Own list.
+	if mine := decode[[]map[string]any](t, f.do(t, http.MethodGet, fmt.Sprintf("/users/%d/comments", anna), "")); len(mine) != 1 {
+		t.Errorf("anna's comments = %v", mine)
+	}
+	f.expect(t, http.StatusNotFound, http.MethodGet, "/users/9999/comments", "")
+
+	// Editing and deleting: only one's own.
+	edited := f.expect(t, http.StatusOK, http.MethodPatch, own(anna, firstID), `{"message":"Лучший концерт!"}`)
+	if edited["message"] != "Лучший концерт!" || edited["created"] != first["created"] {
+		t.Errorf("edited = %v", edited)
+	}
+	f.expect(t, http.StatusNotFound, http.MethodPatch, own(boris, firstID), `{"message":"Подделка"}`)
+	f.expect(t, http.StatusNotFound, http.MethodDelete, own(boris, firstID), "")
+	f.expect(t, http.StatusBadRequest, http.MethodPatch, own(anna, firstID), `{"message":"  "}`)
+
+	// Moderation by the administrator.
+	if all := decode[[]map[string]any](t, f.do(t, http.MethodGet, "/admin/comments", "")); len(all) != 2 {
+		t.Errorf("all = %v", all)
+	}
+	if byUser := decode[[]map[string]any](t, f.do(t, http.MethodGet, fmt.Sprintf("/admin/comments?users=%d&events=%d", boris, concert), "")); len(byUser) != 1 || byUser[0]["id"] != float64(secondID) {
+		t.Errorf("byUser = %v", byUser)
+	}
+	f.expect(t, http.StatusNoContent, http.MethodDelete, fmt.Sprintf("/admin/comments/%d", secondID), "")
+	f.expect(t, http.StatusNotFound, http.MethodDelete, fmt.Sprintf("/admin/comments/%d", secondID), "")
+	f.expect(t, http.StatusNoContent, http.MethodDelete, own(anna, firstID), "")
+	if e := f.expect(t, http.StatusOK, http.MethodGet, fmt.Sprintf("/events/%d", concert), ""); e["commentsCount"] != float64(0) {
+		t.Errorf("event = %v", e)
+	}
 }
