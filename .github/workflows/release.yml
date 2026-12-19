@@ -57,7 +57,7 @@ jobs:
 
       # The image name is lowercased by the action, as GHCR requires.
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository }}/${{ matrix.service }}
           tags: |
