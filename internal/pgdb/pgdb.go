@@ -3,10 +3,12 @@ package pgdb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
@@ -14,7 +16,9 @@ import (
 
 // Connect opens a pool for the given URL and verifies that the database
 // answers, retrying for up to wait so that a service started together with its
-// database does not fail on the first refused connection.
+// database does not fail on the first refused connection. Errors that waiting
+// cannot fix, such as a wrong password or a missing database, are returned at
+// once.
 func Connect(ctx context.Context, url string, wait time.Duration) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
@@ -31,7 +35,7 @@ func Connect(ctx context.Context, url string, wait time.Duration) (*pgxpool.Pool
 		if err == nil {
 			return pool, nil
 		}
-		if time.Now().After(deadline) || ctx.Err() != nil {
+		if !retryable(err) || time.Now().After(deadline) || ctx.Err() != nil {
 			pool.Close()
 			return nil, fmt.Errorf("ping database: %w", err)
 		}
@@ -59,4 +63,15 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS, dir string) er
 		return fmt.Errorf("apply migrations: %w", err)
 	}
 	return nil
+}
+
+// retryable reports whether a failed ping may succeed later. The server
+// answered with an error of its own, such as an authentication failure, only
+// in cases that waiting does not help, except while it is still starting up.
+func retryable(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return pgErr.Code == "57P03" // cannot_connect_now
+	}
+	return true
 }

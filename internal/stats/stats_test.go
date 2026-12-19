@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EvgenEng/ewm-go/internal/apperr"
 	"github.com/EvgenEng/ewm-go/internal/stats"
 )
 
@@ -65,15 +66,11 @@ func TestNewHit(t *testing.T) {
 	for _, tt := range invalid {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := stats.NewHit(tt.app, tt.uri, tt.ip, tt.at)
-			var ve *stats.ValidationError
-			if !errors.As(err, &ve) {
-				t.Fatalf("err = %v, want ValidationError", err)
+			if kind, ok := apperr.KindOf(err); !ok || kind != apperr.Invalid {
+				t.Fatalf("err = %v, want an invalid-input error", err)
 			}
-			if ve.Field != tt.field || !strings.Contains(ve.Reason, tt.reason) {
-				t.Errorf("got %q, want field %q with %q", err, tt.field, tt.reason)
-			}
-			if !stats.IsValidation(err) {
-				t.Error("IsValidation = false")
+			if msg := err.Error(); !strings.HasPrefix(msg, tt.field+":") || !strings.Contains(msg, tt.reason) {
+				t.Errorf("got %q, want field %q with %q", msg, tt.field, tt.reason)
 			}
 		})
 	}
@@ -128,8 +125,8 @@ func TestServiceRecord(t *testing.T) {
 	if !errors.Is(err, boom) {
 		t.Errorf("err = %v, want it to wrap %v", err, boom)
 	}
-	if stats.IsValidation(err) {
-		t.Error("storage failure reported as validation error")
+	if _, classified := apperr.KindOf(err); classified {
+		t.Error("storage failure reported as a client error")
 	}
 }
 
@@ -156,8 +153,8 @@ func TestServiceStats(t *testing.T) {
 	})
 	t.Run("start after end", func(t *testing.T) {
 		_, err := svc.Stats(context.Background(), stats.Query{Start: noon.Add(time.Second), End: noon})
-		if !stats.IsValidation(err) {
-			t.Errorf("err = %v, want ValidationError", err)
+		if kind, ok := apperr.KindOf(err); !ok || kind != apperr.Invalid {
+			t.Errorf("err = %v, want an invalid-input error", err)
 		}
 	})
 	t.Run("store failure", func(t *testing.T) {

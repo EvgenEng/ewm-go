@@ -21,6 +21,7 @@ services:
       context: .
       args:
         SERVICE: stats-service
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
     restart: unless-stopped
     depends_on:
       stats-db:
@@ -31,5 +32,39 @@ services:
     ports:
       - "9090:9090"
 
+  main-db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ewm_main
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${MAIN_DB_PASSWORD:-postgres}
+    ports:
+      - "6543:5432"
+    volumes:
+      - main-db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -q -d $${POSTGRES_DB} -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  main-service:
+    build:
+      context: .
+      args:
+        SERVICE: main-service
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
+    restart: unless-stopped
+    depends_on:
+      main-db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://postgres:${MAIN_DB_PASSWORD:-postgres}@main-db:5432/ewm_main?sslmode=disable
+      LOG_FORMAT: json
+    ports:
+      - "8080:8080"
+
 volumes:
   stats-db-data:
+  main-db-data:

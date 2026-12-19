@@ -2,6 +2,8 @@ package httpx_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EvgenEng/ewm-go/internal/apperr"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
 
@@ -180,5 +183,35 @@ func TestServeReturnsListenerFailure(t *testing.T) {
 	err = httpx.Serve(context.Background(), &http.Server{}, ln, time.Second)
 	if err == nil {
 		t.Error("Serve = nil, want an error")
+	}
+}
+
+func TestFail(t *testing.T) {
+	tests := []struct {
+		name       string
+		err        error
+		wantStatus int
+		wantBody   string
+	}{
+		{"invalid", apperr.New(apperr.Invalid, "name: too short"), http.StatusBadRequest, "name: too short"},
+		{"not found", fmt.Errorf("get: %w", apperr.New(apperr.NotFound, "no such user")), http.StatusNotFound, "no such user"},
+		{"conflict", apperr.New(apperr.Conflict, "email taken"), http.StatusConflict, "email taken"},
+		{"unclassified", errors.New("dial tcp 10.0.0.5:5432: refused"), http.StatusInternalServerError, "internal server error"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			httpx.Fail(discardLogger(), rec, httptest.NewRequest(http.MethodGet, "/", nil), tt.err)
+
+			if rec.Code != tt.wantStatus {
+				t.Errorf("code = %d, want %d", rec.Code, tt.wantStatus)
+			}
+			if !strings.Contains(rec.Body.String(), tt.wantBody) {
+				t.Errorf("body %s lacks %q", rec.Body, tt.wantBody)
+			}
+			if strings.Contains(rec.Body.String(), "10.0.0.5") {
+				t.Errorf("internal detail leaked: %s", rec.Body)
+			}
+		})
 	}
 }

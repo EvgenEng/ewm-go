@@ -1,0 +1,71 @@
+// Package config reads the settings shared by all EWM services from the
+// environment.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"time"
+)
+
+// Config holds the settings every service understands.
+type Config struct {
+	Addr            string
+	DatabaseURL     string
+	LogLevel        slog.Level
+	JSONLogs        bool
+	ShutdownTimeout time.Duration
+}
+
+// Load reads the configuration through getenv. defaultAddr is the listen
+// address used when HTTP_ADDR is not set.
+func Load(getenv func(string) string, defaultAddr string) (Config, error) {
+	cfg := Config{
+		Addr:            valueOr(getenv("HTTP_ADDR"), defaultAddr),
+		DatabaseURL:     getenv("DATABASE_URL"),
+		ShutdownTimeout: 10 * time.Second,
+	}
+	if cfg.DatabaseURL == "" {
+		return Config{}, errors.New("DATABASE_URL is required")
+	}
+
+	if raw := getenv("LOG_LEVEL"); raw != "" {
+		if err := cfg.LogLevel.UnmarshalText([]byte(raw)); err != nil {
+			return Config{}, fmt.Errorf("LOG_LEVEL: %w", err)
+		}
+	}
+	switch format := strings.ToLower(valueOr(getenv("LOG_FORMAT"), "text")); format {
+	case "text":
+	case "json":
+		cfg.JSONLogs = true
+	default:
+		return Config{}, fmt.Errorf("LOG_FORMAT: unknown format %q (want text or json)", format)
+	}
+	if raw := getenv("SHUTDOWN_TIMEOUT"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("SHUTDOWN_TIMEOUT: %q is not a positive duration", raw)
+		}
+		cfg.ShutdownTimeout = d
+	}
+	return cfg, nil
+}
+
+// Logger builds the logger described by the configuration.
+func (c Config) Logger() *slog.Logger {
+	opts := &slog.HandlerOptions{Level: c.LogLevel}
+	if c.JSONLogs {
+		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
+	}
+	return slog.New(slog.NewTextHandler(os.Stderr, opts))
+}
+
+func valueOr(v, fallback string) string {
+	if v == "" {
+		return fallback
+	}
+	return v
+}

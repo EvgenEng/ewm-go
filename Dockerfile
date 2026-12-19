@@ -2,6 +2,7 @@
 
 FROM golang:1.26 AS build
 ARG SERVICE=stats-service
+ARG GOPROXY=https://proxy.golang.org,direct
 WORKDIR /src
 
 COPY go.mod go.sum ./
@@ -13,5 +14,5 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/service /service
-EXPOSE 9090
+EXPOSE 8080 9090
 ENTRYPOINT ["/service"]

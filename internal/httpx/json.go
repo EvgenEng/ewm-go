@@ -3,11 +3,12 @@ package httpx
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/EvgenEng/ewm-go/internal/apperr"
 )
 
 // maxBodyBytes bounds the request bodies the services are willing to read.
@@ -36,7 +37,7 @@ func DecodeJSON(r *http.Request, dst any) error {
 		return describeDecodeError(err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("request body must contain a single JSON object")
+		return apperr.New(apperr.Invalid, "request body must contain a single JSON object")
 	}
 	return nil
 }
@@ -49,16 +50,16 @@ func describeDecodeError(err error) error {
 	)
 	switch {
 	case errors.Is(err, io.EOF):
-		return errors.New("request body is empty")
+		return apperr.New(apperr.Invalid, "request body is empty")
 	case errors.Is(err, io.ErrUnexpectedEOF):
-		return errors.New("malformed JSON: unexpected end of body")
+		return apperr.New(apperr.Invalid, "malformed JSON: unexpected end of body")
 	case errors.As(err, &syntax):
-		return fmt.Errorf("malformed JSON at position %d", syntax.Offset)
+		return apperr.New(apperr.Invalid, "malformed JSON at position %d", syntax.Offset)
 	case errors.As(err, &typeErr):
-		return fmt.Errorf("field %q must be of type %s", typeErr.Field, typeErr.Type)
+		return apperr.New(apperr.Invalid, "field %q must be of type %s", typeErr.Field, typeErr.Type)
 	case errors.As(err, &tooBig):
-		return fmt.Errorf("request body is larger than %d bytes", tooBig.Limit)
+		return apperr.New(apperr.Invalid, "request body is larger than %d bytes", tooBig.Limit)
 	default:
-		return fmt.Errorf("invalid request body: %w", err)
+		return apperr.New(apperr.Invalid, "invalid request body: %v", err)
 	}
 }

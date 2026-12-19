@@ -1,0 +1,49 @@
+// Command main-service is the public API of Explore With Me: users,
+// categories, events and everything around them.
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/EvgenEng/ewm-go/internal/ewm/api"
+	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/postgres"
+	"github.com/EvgenEng/ewm-go/internal/ewm/user"
+	"github.com/EvgenEng/ewm-go/internal/service"
+)
+
+func main() {
+	os.Exit(realMain())
+}
+
+func realMain() int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := service.Run(ctx, os.Getenv, spec); err != nil {
+		fmt.Fprintln(os.Stderr, "main-service:", err)
+		return 1
+	}
+	return 0
+}
+
+var spec = service.Spec{
+	Name:        "main-service",
+	DefaultAddr: ":8080",
+	Migrate:     postgres.Migrate,
+	Handler: func(pool *pgxpool.Pool, log *slog.Logger) http.Handler {
+		return api.New(
+			user.NewService(postgres.NewUserStore(pool)),
+			category.NewService(postgres.NewCategoryStore(pool)),
+			pool, log,
+		)
+	},
+}

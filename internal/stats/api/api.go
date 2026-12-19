@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/EvgenEng/ewm-go/internal/apperr"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 	"github.com/EvgenEng/ewm-go/internal/stats"
 )
@@ -67,22 +68,22 @@ type viewStats struct {
 func (h *Handler) hit(w http.ResponseWriter, r *http.Request) {
 	var req hitRequest
 	if err := httpx.DecodeJSON(r, &req); err != nil {
-		badRequest(w, r, err.Error())
+		httpx.Fail(h.log, w, r, err)
 		return
 	}
 	at, err := parseTime("timestamp", req.Timestamp)
 	if err != nil {
-		h.fail(w, r, err)
+		httpx.Fail(h.log, w, r, err)
 		return
 	}
 	hit, err := stats.NewHit(req.App, req.URI, req.IP, at)
 	if err != nil {
-		h.fail(w, r, err)
+		httpx.Fail(h.log, w, r, err)
 		return
 	}
 	saved, err := h.svc.Record(r.Context(), hit)
 	if err != nil {
-		h.fail(w, r, err)
+		httpx.Fail(h.log, w, r, err)
 		return
 	}
 	httpx.WriteJSON(w, r, http.StatusCreated, hitResponse{
@@ -97,12 +98,12 @@ func (h *Handler) hit(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) stats(w http.ResponseWriter, r *http.Request) {
 	q, err := parseQuery(r)
 	if err != nil {
-		h.fail(w, r, err)
+		httpx.Fail(h.log, w, r, err)
 		return
 	}
 	res, err := h.svc.Stats(r.Context(), q)
 	if err != nil {
-		h.fail(w, r, err)
+		httpx.Fail(h.log, w, r, err)
 		return
 	}
 	out := make([]viewStats, len(res))
@@ -138,7 +139,7 @@ func parseQuery(r *http.Request) (stats.Query, error) {
 	var unique bool
 	if raw := values.Get("unique"); raw != "" {
 		if unique, err = strconv.ParseBool(raw); err != nil {
-			return stats.Query{}, &stats.ValidationError{Field: "unique", Reason: "must be true or false"}
+			return stats.Query{}, apperr.New(apperr.Invalid, "unique: must be true or false")
 		}
 	}
 	return stats.Query{Start: start, End: end, URIs: splitURIs(values["uris"]), Unique: unique}, nil
@@ -160,24 +161,11 @@ func splitURIs(values []string) []string {
 
 func parseTime(field, raw string) (time.Time, error) {
 	if raw == "" {
-		return time.Time{}, &stats.ValidationError{Field: field, Reason: "is required"}
+		return time.Time{}, apperr.New(apperr.Invalid, "%s: is required", field)
 	}
 	t, err := time.ParseInLocation(httpx.TimeLayout, raw, time.UTC)
 	if err != nil {
-		return time.Time{}, &stats.ValidationError{Field: field, Reason: `must have the format "yyyy-MM-dd HH:mm:ss"`}
+		return time.Time{}, apperr.New(apperr.Invalid, `%s: must have the format "yyyy-MM-dd HH:mm:ss"`, field)
 	}
 	return t, nil
-}
-
-func (h *Handler) fail(w http.ResponseWriter, r *http.Request, err error) {
-	if stats.IsValidation(err) {
-		badRequest(w, r, err.Error())
-		return
-	}
-	h.log.ErrorContext(r.Context(), "request failed", "method", r.Method, "path", r.URL.Path, "err", err)
-	httpx.WriteError(w, r, http.StatusInternalServerError, "Unexpected error.", "internal server error")
-}
-
-func badRequest(w http.ResponseWriter, r *http.Request, message string) {
-	httpx.WriteError(w, r, http.StatusBadRequest, "Incorrectly made request.", message)
 }

@@ -4,11 +4,12 @@ package stats
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/netip"
 	"strings"
 	"time"
+
+	"github.com/EvgenEng/ewm-go/internal/apperr"
 )
 
 // Limits mirror the column sizes of the hits table.
@@ -43,19 +44,6 @@ type Query struct {
 	Unique bool
 }
 
-// ValidationError reports input that the service refuses to accept.
-type ValidationError struct {
-	Field  string
-	Reason string
-}
-
-func (e *ValidationError) Error() string {
-	if e.Field == "" {
-		return e.Reason
-	}
-	return e.Field + ": " + e.Reason
-}
-
 // NewHit validates the raw values of a hit and builds it. The address is
 // stored in its canonical form, so that an IPv4-mapped IPv6 address and the
 // plain IPv4 address count as the same visitor.
@@ -64,20 +52,20 @@ func NewHit(app, uri, ip string, at time.Time) (Hit, error) {
 
 	switch {
 	case app == "":
-		return Hit{}, &ValidationError{"app", "must not be blank"}
+		return Hit{}, apperr.New(apperr.Invalid, "app: must not be blank")
 	case len([]rune(app)) > maxAppLen:
-		return Hit{}, &ValidationError{"app", fmt.Sprintf("must be at most %d characters", maxAppLen)}
+		return Hit{}, apperr.New(apperr.Invalid, "app: must be at most %d characters", maxAppLen)
 	case uri == "":
-		return Hit{}, &ValidationError{"uri", "must not be blank"}
+		return Hit{}, apperr.New(apperr.Invalid, "uri: must not be blank")
 	case len([]rune(uri)) > maxURILen:
-		return Hit{}, &ValidationError{"uri", fmt.Sprintf("must be at most %d characters", maxURILen)}
+		return Hit{}, apperr.New(apperr.Invalid, "uri: must be at most %d characters", maxURILen)
 	case at.IsZero():
-		return Hit{}, &ValidationError{"timestamp", "must be set"}
+		return Hit{}, apperr.New(apperr.Invalid, "timestamp: must be set")
 	}
 
 	addr, err := netip.ParseAddr(ip)
 	if err != nil || addr.Zone() != "" {
-		return Hit{}, &ValidationError{"ip", "must be a valid IPv4 or IPv6 address"}
+		return Hit{}, apperr.New(apperr.Invalid, "ip: must be a valid IPv4 or IPv6 address")
 	}
 	return Hit{App: app, URI: uri, IP: addr.Unmap(), At: at.UTC()}, nil
 }
@@ -110,17 +98,11 @@ func (s *Service) Record(ctx context.Context, h Hit) (Hit, error) {
 // Stats returns hit counts for the query, the most visited URI first.
 func (s *Service) Stats(ctx context.Context, q Query) ([]ViewStats, error) {
 	if q.Start.After(q.End) {
-		return nil, &ValidationError{"start", "must not be after end"}
+		return nil, apperr.New(apperr.Invalid, "start: must not be after end")
 	}
 	res, err := s.store.Stats(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("collect stats: %w", err)
 	}
 	return res, nil
-}
-
-// IsValidation reports whether err was caused by invalid input.
-func IsValidation(err error) bool {
-	var ve *ValidationError
-	return errors.As(err, &ve)
 }

@@ -6,15 +6,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
-	"github.com/EvgenEng/ewm-go/internal/httpx"
-	"github.com/EvgenEng/ewm-go/internal/pgdb"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/EvgenEng/ewm-go/internal/service"
 	"github.com/EvgenEng/ewm-go/internal/stats"
 	"github.com/EvgenEng/ewm-go/internal/stats/api"
 	"github.com/EvgenEng/ewm-go/internal/stats/postgres"
@@ -28,45 +27,18 @@ func realMain() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, os.Getenv); err != nil {
+	if err := service.Run(ctx, os.Getenv, spec); err != nil {
 		fmt.Fprintln(os.Stderr, "stats-service:", err)
 		return 1
 	}
 	return 0
 }
 
-func run(ctx context.Context, getenv func(string) string) error {
-	cfg, err := loadConfig(getenv)
-	if err != nil {
-		return err
-	}
-	log := cfg.logger()
-	slog.SetDefault(log)
-
-	pool, err := pgdb.Connect(ctx, cfg.databaseURL, 30*time.Second)
-	if err != nil {
-		return err
-	}
-	defer pool.Close()
-
-	if err := postgres.Migrate(ctx, pool); err != nil {
-		return err
-	}
-
-	svc := stats.NewService(postgres.New(pool))
-	srv := &http.Server{
-		Handler:           api.New(svc, pool, log),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-
-	ln, err := net.Listen("tcp", cfg.addr)
-	if err != nil {
-		return fmt.Errorf("listen: %w", err)
-	}
-	log.Info("stats-service started", "addr", ln.Addr().String())
-
-	return httpx.Serve(ctx, srv, ln, cfg.shutdownTimeout)
+var spec = service.Spec{
+	Name:        "stats-service",
+	DefaultAddr: ":9090",
+	Migrate:     postgres.Migrate,
+	Handler: func(pool *pgxpool.Pool, log *slog.Logger) http.Handler {
+		return api.New(stats.NewService(postgres.New(pool)), pool, log)
+	},
 }

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EvgenEng/ewm-go/internal/apperr"
 	"github.com/EvgenEng/ewm-go/internal/stats"
 	"github.com/EvgenEng/ewm-go/internal/stats/api"
 )
@@ -227,7 +228,7 @@ func TestStatsRejectsBadInput(t *testing.T) {
 }
 
 func TestValidationErrorFromServiceIsBadRequest(t *testing.T) {
-	svc := &fakeService{err: &stats.ValidationError{Field: "start", Reason: "must not be after end"}}
+	svc := &fakeService{err: apperr.New(apperr.Invalid, "start: must not be after end")}
 	resp := get(t, newServer(t, svc, fakePinger{}), "/stats?start=2022-09-02+00:00:00&end=2022-09-01+00:00:00")
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400", resp.StatusCode)

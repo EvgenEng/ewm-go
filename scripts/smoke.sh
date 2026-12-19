@@ -1,28 +1,57 @@
 #!/usr/bin/env bash
-# Starts the compose stack and checks the stats-service through its public API.
+# Starts the compose stack and checks both services through their public APIs.
 set -euo pipefail
 
-base=http://localhost:9090
+stats=http://localhost:9090
+main=http://localhost:8080
 trap 'docker compose logs --no-color; docker compose down -v' EXIT
+
+# Prints the HTTP status of a request and discards the body.
+status() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+
+# Fails unless the given command prints the expected status code.
+expect() {
+  local want=$1 got
+  shift
+  got=$("$@")
+  if [ "$got" != "$want" ]; then
+    echo "expected HTTP $want, got $got: $*" >&2
+    exit 1
+  fi
+}
 
 docker compose up -d --build --wait
 
-for _ in $(seq 1 30); do
-  curl -fsS "$base/healthz" >/dev/null && break
-  sleep 1
+for url in "$stats" "$main"; do
+  for _ in $(seq 1 30); do
+    curl -fsS "$url/healthz" >/dev/null && break
+    sleep 1
+  done
+  curl -fsS "$url/healthz"; echo
 done
-curl -fsS "$base/healthz"; echo
 
-curl -fsS -X POST "$base/hit" -H 'Content-Type: application/json' \
+echo "== stats-service"
+curl -fsS -X POST "$stats/hit" -H 'Content-Type: application/json' \
   -d '{"app":"ewm-main-service","uri":"/events/1","ip":"192.163.0.1","timestamp":"2022-09-06 11:00:23"}'
 echo
-
-stats=$(curl -fsS -G "$base/stats" \
+result=$(curl -fsS -G "$stats/stats" \
   --data-urlencode 'start=2022-09-01 00:00:00' \
   --data-urlencode 'end=2022-09-30 23:59:59')
-echo "$stats"
-echo "$stats" | grep -q '"hits":1'
+echo "$result"
+echo "$result" | grep -q '"hits":1'
+expect 400 status "$stats/stats"
 
-status=$(curl -s -o /dev/null -w '%{http_code}' "$base/stats")
-test "$status" = 400
+echo "== main-service"
+user='{"name":"Иван Петров","email":"ivan.petrov@practicummail.ru"}'
+expect 201 status -X POST "$main/admin/users" -H 'Content-Type: application/json' -d "$user"
+expect 409 status -X POST "$main/admin/users" -H 'Content-Type: application/json' -d "$user"
+expect 400 status -X POST "$main/admin/users" -H 'Content-Type: application/json' -d '{"name":"И","email":"x"}'
+curl -fsS "$main/admin/users" | grep -q 'ivan.petrov@practicummail.ru'
+
+expect 201 status -X POST "$main/admin/categories" -H 'Content-Type: application/json' -d '{"name":"Концерты"}'
+expect 409 status -X POST "$main/admin/categories" -H 'Content-Type: application/json' -d '{"name":"КОНЦЕРТЫ"}'
+curl -fsS "$main/categories" | grep -q 'Концерты'
+expect 404 status "$main/categories/9999"
+expect 204 status -X DELETE "$main/admin/users/1"
+
 echo "smoke test passed"

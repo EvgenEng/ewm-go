@@ -2,10 +2,12 @@ package pgdb_test
 
 import (
 	"context"
+	"net/url"
 	"testing"
 	"time"
 
 	"github.com/EvgenEng/ewm-go/internal/pgdb"
+	"github.com/EvgenEng/ewm-go/internal/pgdb/pgtest"
 )
 
 func TestConnectGivesUpAfterWait(t *testing.T) {
@@ -30,5 +32,22 @@ func TestConnectStopsWhenContextIsCancelled(t *testing.T) {
 func TestConnectRejectsMalformedURL(t *testing.T) {
 	if _, err := pgdb.Connect(context.Background(), "://nonsense", time.Second); err == nil {
 		t.Error("Connect accepted a malformed URL")
+	}
+}
+
+func TestConnectDoesNotRetryWhenServerRefuses(t *testing.T) {
+	u, err := url.Parse(pgtest.BaseURL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	u.Path = "/ewm_no_such_database"
+
+	start := time.Now()
+	_, err = pgdb.Connect(context.Background(), u.String(), time.Minute)
+	if err == nil {
+		t.Fatal("Connect succeeded for a missing database")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Errorf("Connect retried for %v although the server refused the database", elapsed)
 	}
 }
