@@ -80,13 +80,14 @@ type fixture struct {
 	srv        *httptest.Server
 	users      *fakeUsers
 	categories *fakeCategories
+	events     *fakeEvents
 }
 
 func newFixture(t *testing.T, db api.Pinger) *fixture {
 	t.Helper()
-	f := &fixture{users: &fakeUsers{}, categories: &fakeCategories{}}
+	f := &fixture{users: &fakeUsers{}, categories: &fakeCategories{}, events: &fakeEvents{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	f.srv = httptest.NewServer(api.New(f.users, f.categories, db, log))
+	f.srv = httptest.NewServer(api.New(f.users, f.categories, f.events, db, log))
 	t.Cleanup(f.srv.Close)
 	return f
 }

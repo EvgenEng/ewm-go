@@ -71,7 +71,7 @@ func (h *Handler) hit(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	at, err := parseTime("timestamp", req.Timestamp)
+	at, err := httpx.ParseTime("timestamp", req.Timestamp)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
@@ -91,7 +91,7 @@ func (h *Handler) hit(w http.ResponseWriter, r *http.Request) {
 		App:       saved.App,
 		URI:       saved.URI,
 		IP:        saved.IP.String(),
-		Timestamp: saved.At.Format(httpx.TimeLayout),
+		Timestamp: httpx.FormatTime(saved.At),
 	})
 }
 
@@ -127,11 +127,11 @@ func (h *Handler) health(w http.ResponseWriter, r *http.Request) {
 func parseQuery(r *http.Request) (stats.Query, error) {
 	values := r.URL.Query()
 
-	start, err := parseTime("start", values.Get("start"))
+	start, err := httpx.ParseTime("start", values.Get("start"))
 	if err != nil {
 		return stats.Query{}, err
 	}
-	end, err := parseTime("end", values.Get("end"))
+	end, err := httpx.ParseTime("end", values.Get("end"))
 	if err != nil {
 		return stats.Query{}, err
 	}
@@ -157,15 +157,4 @@ func splitURIs(values []string) []string {
 		}
 	}
 	return uris
-}
-
-func parseTime(field, raw string) (time.Time, error) {
-	if raw == "" {
-		return time.Time{}, apperr.New(apperr.Invalid, "%s: is required", field)
-	}
-	t, err := time.ParseInLocation(httpx.TimeLayout, raw, time.UTC)
-	if err != nil {
-		return time.Time{}, apperr.New(apperr.Invalid, `%s: must have the format "yyyy-MM-dd HH:mm:ss"`, field)
-	}
-	return t, nil
 }

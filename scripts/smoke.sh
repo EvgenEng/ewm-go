@@ -52,6 +52,18 @@ expect 201 status -X POST "$main/admin/categories" -H 'Content-Type: application
 expect 409 status -X POST "$main/admin/categories" -H 'Content-Type: application/json' -d '{"name":"КОНЦЕРТЫ"}'
 curl -fsS "$main/categories" | grep -q 'Концерты'
 expect 404 status "$main/categories/9999"
-expect 204 status -X DELETE "$main/admin/users/1"
+
+echo "== events"
+future=$(date -u -d '+3 days' '+%Y-%m-%d %H:%M:%S')
+event='{"title":"Концерт в парке","annotation":"Большой концерт под открытым небом","description":"Подробное описание большого концерта","category":1,"eventDate":"'"$future"'","location":{"lat":55.75,"lon":37.62}}'
+expect 201 status -X POST "$main/users/1/events" -H 'Content-Type: application/json' -d "$event"
+expect 404 status -X POST "$main/users/999/events" -H 'Content-Type: application/json' -d "$event"
+expect 404 status "$main/users/2/events/1"
+curl -fsS "$main/users/1/events/1" | grep -q '"state":"PENDING"'
+expect 200 status -X PATCH "$main/admin/events/1" -H 'Content-Type: application/json' -d '{"stateAction":"PUBLISH_EVENT"}'
+expect 409 status -X PATCH "$main/admin/events/1" -H 'Content-Type: application/json' -d '{"stateAction":"REJECT_EVENT"}'
+curl -fsS "$main/admin/events?states=PUBLISHED" | grep -q '"state":"PUBLISHED"'
+expect 409 status -X DELETE "$main/admin/categories/1"
+expect 409 status -X DELETE "$main/admin/users/1"
 
 echo "smoke test passed"

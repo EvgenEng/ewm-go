@@ -15,6 +15,7 @@ import (
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/api"
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/postgres"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
 	"github.com/EvgenEng/ewm-go/internal/service"
@@ -43,6 +44,7 @@ var spec = service.Spec{
 		return api.New(
 			user.NewService(postgres.NewUserStore(pool)),
 			category.NewService(postgres.NewCategoryStore(pool)),
+			event.NewService(postgres.NewEventStore(pool)),
 			pool, log,
 		)
 	},

@@ -4,9 +4,11 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/EvgenEng/ewm-go/internal/apperr"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
+	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
 
 // pathID reads a positive integer identifier from the URL path.
@@ -43,21 +45,42 @@ func queryInt(r *http.Request, name string, fallback int) (int, error) {
 	return n, nil
 }
 
-// queryIDs reads a list of identifiers given either as a repeated parameter
-// (ids=1&ids=2) or as a comma-separated value (ids=1,2).
-func queryIDs(r *http.Request, name string) ([]int64, error) {
-	var ids []int64
+// queryList reads a list given either as a repeated parameter (a=1&a=2) or as
+// a comma-separated value (a=1,2). Blank items are dropped.
+func queryList(r *http.Request, name string) []string {
+	var items []string
 	for _, value := range r.URL.Query()[name] {
 		for part := range strings.SplitSeq(value, ",") {
-			if part = strings.TrimSpace(part); part == "" {
-				continue
+			if part = strings.TrimSpace(part); part != "" {
+				items = append(items, part)
 			}
-			id, err := strconv.ParseInt(part, 10, 64)
-			if err != nil || id < 1 {
-				return nil, apperr.New(apperr.Invalid, "%s: must be a list of positive integers", name)
-			}
-			ids = append(ids, id)
 		}
 	}
+	return items
+}
+
+// queryIDs reads a list of positive integer identifiers.
+func queryIDs(r *http.Request, name string) ([]int64, error) {
+	var ids []int64
+	for _, part := range queryList(r, name) {
+		id, err := strconv.ParseInt(part, 10, 64)
+		if err != nil || id < 1 {
+			return nil, apperr.New(apperr.Invalid, "%s: must be a list of positive integers", name)
+		}
+		ids = append(ids, id)
+	}
 	return ids, nil
+}
+
+// queryTime reads an optional date-time parameter; nil means it was absent.
+func queryTime(r *http.Request, name string) (*time.Time, error) {
+	raw := r.URL.Query().Get(name)
+	if raw == "" {
+		return nil, nil //nolint:nilnil // absence is a valid, distinct answer
+	}
+	t, err := httpx.ParseTime(name, raw)
+	if err != nil {
+		return nil, err
+	}
+	return &t, nil
 }

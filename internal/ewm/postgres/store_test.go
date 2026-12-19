@@ -3,15 +3,19 @@ package postgres_test
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/EvgenEng/ewm-go/internal/apperr"
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/ewm/postgres"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
@@ -295,4 +299,269 @@ func TestContextCancellation(t *testing.T) {
 	} else if _, classified := apperr.KindOf(err); classified {
 		t.Errorf("a canceled context was reported to the client as %v", err)
 	}
+}
+
+// eventFixture is a user and a category to hang events on.
+type eventFixture struct {
+	events   *postgres.EventStore
+	users    *postgres.UserStore
+	cats     *postgres.CategoryStore
+	author   user.User
+	category category.Category
+}
+
+func newEventFixture(t *testing.T) eventFixture {
+	t.Helper()
+	ctx := context.Background()
+	pool := newPool(t)
+	f := eventFixture{
+		events: postgres.NewEventStore(pool),
+		users:  postgres.NewUserStore(pool),
+		cats:   postgres.NewCategoryStore(pool),
+	}
+	var err error
+	if f.author, err = f.users.Add(ctx, mustUser(t, "Автор Событий", "author@example.com")); err != nil {
+		t.Fatal(err)
+	}
+	if f.category, err = f.cats.Add(ctx, mustCategory(t, "Концерты")); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func mustCategory(t *testing.T, name string) category.Category {
+	t.Helper()
+	c, err := category.New(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func (f eventFixture) newEvent(title string, date time.Time) event.Event {
+	return event.Event{
+		Title: title, Annotation: "Аннотация события, достаточно длинная", Description: "Описание события, достаточно длинное",
+		Category: category.Category{ID: f.category.ID}, Initiator: event.Initiator{ID: f.author.ID},
+		Location: event.Location{Lat: 55.75, Lon: 37.62}, EventDate: date, CreatedOn: date.Add(-48 * time.Hour),
+		Paid: true, ParticipantLimit: 10, RequestModeration: true, State: event.Pending,
+	}
+}
+
+var eventDate = time.Date(2031, 5, 1, 18, 30, 0, 0, time.UTC)
+
+func TestEventAddAndGet(t *testing.T) {
+	ctx := context.Background()
+	f := newEventFixture(t)
+
+	saved, err := f.events.Add(ctx, f.newEvent("Концерт", eventDate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.ID == 0 || saved.Category.Name != "Концерты" || saved.Initiator.Name != "Автор Событий" {
+		t.Errorf("saved = %+v", saved)
+	}
+	got, err := f.events.Get(ctx, saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, saved) {
+		t.Errorf("Get = %+v, want %+v", got, saved)
+	}
+	if !got.EventDate.Equal(eventDate) || !got.PublishedOn.IsZero() || !got.Paid || got.ParticipantLimit != 10 {
+		t.Errorf("fields were not kept: %+v", got)
+	}
+
+	_, err = f.events.Get(ctx, saved.ID+100)
+	wantKind(t, err, apperr.NotFound)
+}
+
+func TestEventAddWithMissingReferences(t *testing.T) {
+	ctx := context.Background()
+	f := newEventFixture(t)
+
+	e := f.newEvent("Концерт", eventDate)
+	e.Category.ID = 9999
+	_, err := f.events.Add(ctx, e)
+	wantKind(t, err, apperr.NotFound)
+	if !strings.Contains(err.Error(), "category") {
+		t.Errorf("err = %v, want it to name the category", err)
+	}
+
+	e = f.newEvent("Концерт", eventDate)
+	e.Initiator.ID = 9999
+	_, err = f.events.Add(ctx, e)
+	wantKind(t, err, apperr.NotFound)
+	if !strings.Contains(err.Error(), "user") {
+		t.Errorf("err = %v, want it to name the user", err)
+	}
+}
+
+func TestEventListAndSearch(t *testing.T) {
+	ctx := context.Background()
+	f := newEventFixture(t)
+	other, err := f.users.Add(ctx, mustUser(t, "Другой Автор", "other@example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat2, err := f.cats.Add(ctx, mustCategory(t, "Выставки"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var ids []int64
+	add := func(title string, date time.Time, mutate func(*event.Event)) {
+		e := f.newEvent(title, date)
+		if mutate != nil {
+			mutate(&e)
+		}
+		saved, err := f.events.Add(ctx, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, saved.ID)
+	}
+	add("раз", eventDate, nil)
+	add("два", eventDate.AddDate(0, 0, 1), func(e *event.Event) { e.State = event.Published; e.PublishedOn = eventDate.Add(-time.Hour) })
+	add("три", eventDate.AddDate(0, 0, 2), func(e *event.Event) { e.Initiator.ID = other.ID; e.Category.ID = cat2.ID })
+	add("четыре", eventDate.AddDate(0, 0, 3), func(e *event.Event) { e.State = event.Canceled })
+
+	page := paging.Page{From: 0, Size: 10}
+	titles := func(events []event.Event) []string {
+		var out []string
+		for _, e := range events {
+			out = append(out, e.Title)
+		}
+		return out
+	}
+	day := func(n int) *time.Time { d := eventDate.AddDate(0, 0, n); return &d }
+
+	own, err := f.events.ListByInitiator(ctx, f.author.ID, page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := titles(own); !slices.Equal(got, []string{"раз", "два", "четыре"}) {
+		t.Errorf("own = %v", got)
+	}
+	second, err := f.events.ListByInitiator(ctx, f.author.ID, paging.Page{From: 1, Size: 1})
+	if err != nil || len(second) != 1 || second[0].Title != "два" {
+		t.Errorf("paged = %v, %v", second, err)
+	}
+
+	tests := []struct {
+		name   string
+		filter event.AdminFilter
+		want   []string
+	}{
+		{"no filter", event.AdminFilter{}, []string{"раз", "два", "три", "четыре"}},
+		{"users", event.AdminFilter{Users: []int64{other.ID}}, []string{"три"}},
+		{"states", event.AdminFilter{States: []event.State{event.Pending, event.Canceled}}, []string{"раз", "три", "четыре"}},
+		{"categories", event.AdminFilter{Categories: []int64{cat2.ID}}, []string{"три"}},
+		{"range", event.AdminFilter{RangeStart: day(1), RangeEnd: day(2)}, []string{"два", "три"}},
+		{"start only", event.AdminFilter{RangeStart: day(2)}, []string{"три", "четыре"}},
+		{"end only", event.AdminFilter{RangeEnd: day(0)}, []string{"раз"}},
+		{"combined", event.AdminFilter{Users: []int64{f.author.ID}, States: []event.State{event.Published}}, []string{"два"}},
+		{"nothing", event.AdminFilter{Users: []int64{f.author.ID}, Categories: []int64{cat2.ID}}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := f.events.Search(ctx, tt.filter, page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(titles(got), tt.want) {
+				t.Errorf("titles = %v, want %v", titles(got), tt.want)
+			}
+		})
+	}
+}
+
+func TestEventModify(t *testing.T) {
+	ctx := context.Background()
+	f := newEventFixture(t)
+	saved, err := f.events.Add(ctx, f.newEvent("Концерт", eventDate))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat2, err := f.cats.Add(ctx, mustCategory(t, "Выставки"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	published := eventDate.Add(-time.Hour)
+	got, err := f.events.Modify(ctx, saved.ID, func(e event.Event) (event.Event, error) {
+		e.Title = "Новое название"
+		e.Category = category.Category{ID: cat2.ID}
+		e.State = event.Published
+		e.PublishedOn = published
+		return e, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "Новое название" || got.Category.Name != "Выставки" || got.State != event.Published || !got.PublishedOn.Equal(published) {
+		t.Errorf("Modify = %+v", got)
+	}
+	again, err := f.events.Get(ctx, saved.ID)
+	if err != nil || !reflect.DeepEqual(again, got) {
+		t.Errorf("stored = %+v, %v; want %+v", again, err, got)
+	}
+
+	_, err = f.events.Modify(ctx, 9999, func(e event.Event) (event.Event, error) { return e, nil })
+	wantKind(t, err, apperr.NotFound)
+
+	// An error from the change function leaves the event as it was.
+	boom := apperr.New(apperr.Conflict, "no")
+	_, err = f.events.Modify(ctx, saved.ID, func(event.Event) (event.Event, error) { return event.Event{}, boom })
+	wantKind(t, err, apperr.Conflict)
+	if after, _ := f.events.Get(ctx, saved.ID); !reflect.DeepEqual(after, got) {
+		t.Errorf("event changed after a failed Modify: %+v", after)
+	}
+
+	// A category that does not exist is reported, and nothing is saved.
+	_, err = f.events.Modify(ctx, saved.ID, func(e event.Event) (event.Event, error) {
+		e.Category = category.Category{ID: 9999}
+		return e, nil
+	})
+	wantKind(t, err, apperr.NotFound)
+}
+
+// Only one of many simultaneous attempts to publish an event may win: each
+// decision is made on the state that the previous one left.
+func TestEventSimultaneousPublication(t *testing.T) {
+	ctx := context.Background()
+	f := newEventFixture(t)
+	saved, err := f.events.Add(ctx, f.newEvent("Концерт", eventDate))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const attempts = 20
+	var wins atomic.Int32
+	var wg sync.WaitGroup
+	for range attempts {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := f.events.Modify(ctx, saved.ID, func(e event.Event) (event.Event, error) {
+				return e.ChangedByAdmin(event.Patch{}, event.PublishEvent, eventDate.Add(-24*time.Hour))
+			})
+			if err == nil {
+				wins.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if wins.Load() != 1 {
+		t.Errorf("%d publications succeeded, want exactly 1", wins.Load())
+	}
+}
+
+func TestDeleteOfUserAndCategoryWithEventsIsAConflict(t *testing.T) {
+	ctx := context.Background()
+	f := newEventFixture(t)
+	if _, err := f.events.Add(ctx, f.newEvent("Концерт", eventDate)); err != nil {
+		t.Fatal(err)
+	}
+	wantKind(t, f.users.Delete(ctx, f.author.ID), apperr.Conflict)
+	wantKind(t, f.cats.Delete(ctx, f.category.ID), apperr.Conflict)
 }
