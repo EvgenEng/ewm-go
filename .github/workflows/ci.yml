@@ -68,4 +68,4 @@ jobs:
       - uses: actions/checkout@v5
 
       - name: Smoke test of the compose stack
-        run: scripts/smoke.sh
+        run: bash scripts/smoke.sh
