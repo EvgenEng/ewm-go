@@ -15,6 +15,7 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/postgres"
+	"github.com/EvgenEng/ewm-go/internal/ewm/request"
 	"github.com/EvgenEng/ewm-go/internal/ewm/statsclient"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
 	"github.com/EvgenEng/ewm-go/internal/pgdb/pgtest"
@@ -42,6 +43,7 @@ func newE2E(t *testing.T) *fixture {
 		user.NewService(postgres.NewUserStore(pool)),
 		category.NewService(postgres.NewCategoryStore(pool)),
 		event.NewService(postgres.NewEventStore(pool), event.WithStats(statsClient)),
+		request.NewService(postgres.NewRequestStore(pool)),
 		pool, slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	srv := httptest.NewServer(handler)
@@ -358,4 +360,124 @@ func TestEndToEndPublicEvents(t *testing.T) {
 	if len(rows) != 1 || rows[0]["hits"].(float64) < 1 {
 		t.Errorf("stats for /events = %v", rows)
 	}
+}
+
+func TestEndToEndRequests(t *testing.T) {
+	f := newE2E(t)
+
+	newUser := func(name string) int64 {
+		return idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, "/admin/users",
+			fmt.Sprintf(`{"name":%q,"email":"%s@example.com"}`, name, strings.ToLower(strings.ReplaceAll(name, " ", "."))+"x")))
+	}
+	author := newUser("Автор Событий")
+	guests := []int64{newUser("Гость Первый"), newUser("Гость Второй"), newUser("Гость Третий"), newUser("Гость Четвёртый")}
+	cat := idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, "/admin/categories", `{"name":"Встречи"}`))
+
+	newEvent := func(title string, limit int, moderation bool, publish bool) int64 {
+		body := fmt.Sprintf(`{"title":%q,"annotation":"Аннотация события %s, подробная","description":"Описание события %s, подробное",
+			"category":%d,"eventDate":"2031-05-01 18:30:00","location":{"lat":1,"lon":2},"participantLimit":%d,"requestModeration":%t}`,
+			title, title, title, cat, limit, moderation)
+		id := idOf(t, f.expect(t, http.StatusCreated, http.MethodPost, fmt.Sprintf("/users/%d/events", author), body))
+		if publish {
+			f.expect(t, http.StatusOK, http.MethodPatch, fmt.Sprintf("/admin/events/%d", id), `{"stateAction":"PUBLISH_EVENT"}`)
+		}
+		return id
+	}
+	join := func(user, event int64) string {
+		return fmt.Sprintf("/users/%d/requests?eventId=%d", user, event)
+	}
+
+	// Rules of filing a request.
+	draft := newEvent("Черновик", 2, true, false)
+	meeting := newEvent("Встреча", 2, true, true)
+	f.expect(t, http.StatusConflict, http.MethodPost, join(guests[0], draft), "")
+	f.expect(t, http.StatusConflict, http.MethodPost, join(author, meeting), "")
+	f.expect(t, http.StatusNotFound, http.MethodPost, join(guests[0], 9999), "")
+	f.expect(t, http.StatusNotFound, http.MethodPost, join(9999, meeting), "")
+	f.expect(t, http.StatusBadRequest, http.MethodPost, fmt.Sprintf("/users/%d/requests", guests[0]), "")
+
+	var ids []int64
+	for _, g := range guests[:3] {
+		r := f.expect(t, http.StatusCreated, http.MethodPost, join(g, meeting), "")
+		if r["status"] != "PENDING" || r["requester"] != float64(g) || r["event"] != float64(meeting) {
+			t.Errorf("request = %v", r)
+		}
+		ids = append(ids, idOf(t, r))
+	}
+	f.expect(t, http.StatusConflict, http.MethodPost, join(guests[0], meeting), "") // twice
+
+	own := f.do(t, http.MethodGet, fmt.Sprintf("/users/%d/requests", guests[0]), "")
+	if list := decode[[]map[string]any](t, own); len(list) != 1 {
+		t.Errorf("own requests = %v", list)
+	}
+	f.expect(t, http.StatusNotFound, http.MethodGet, "/users/9999/requests", "")
+
+	// Only the author sees and decides requests of the event.
+	forEvent := fmt.Sprintf("/users/%d/events/%d/requests", author, meeting)
+	if list := decode[[]map[string]any](t, f.do(t, http.MethodGet, forEvent, "")); len(list) != 3 {
+		t.Errorf("requests of the event = %v", list)
+	}
+	f.expect(t, http.StatusNotFound, http.MethodGet, fmt.Sprintf("/users/%d/events/%d/requests", guests[0], meeting), "")
+	f.expect(t, http.StatusNotFound, http.MethodPatch, fmt.Sprintf("/users/%d/events/%d/requests", guests[0], meeting),
+		fmt.Sprintf(`{"requestIds":[%d],"status":"CONFIRMED"}`, ids[0]))
+	f.expect(t, http.StatusNotFound, http.MethodPatch, forEvent, `{"requestIds":[9999],"status":"CONFIRMED"}`)
+	f.expect(t, http.StatusBadRequest, http.MethodPatch, forEvent, `{"requestIds":[],"status":"CONFIRMED"}`)
+
+	// Confirming two of three exhausts the limit: the third is turned down.
+	res := f.expect(t, http.StatusOK, http.MethodPatch, forEvent, fmt.Sprintf(`{"requestIds":[%d,%d],"status":"CONFIRMED"}`, ids[0], ids[1]))
+	confirmed, _ := res["confirmedRequests"].([]any)
+	rejected, _ := res["rejectedRequests"].([]any)
+	if len(confirmed) != 2 || len(rejected) != 1 {
+		t.Errorf("result = %v", res)
+	}
+	f.expect(t, http.StatusConflict, http.MethodPatch, forEvent, fmt.Sprintf(`{"requestIds":[%d],"status":"CONFIRMED"}`, ids[2])) // no longer pending
+	f.expect(t, http.StatusConflict, http.MethodPost, join(guests[3], meeting), "")                                               // full
+
+	// The numbers on the event and the public search follow.
+	if got := f.expect(t, http.StatusOK, http.MethodGet, fmt.Sprintf("/events/%d", meeting), ""); got["confirmedRequests"] != float64(2) {
+		t.Errorf("event = %v", got)
+	}
+	if list := decode[[]map[string]any](t, f.do(t, http.MethodGet, "/events?onlyAvailable=true", "")); len(list) != 0 {
+		t.Errorf("a full event is listed as available: %v", list)
+	}
+	if list := decode[[]map[string]any](t, f.do(t, http.MethodGet, "/events", "")); len(list) != 1 {
+		t.Errorf("list = %v", list)
+	}
+
+	// A canceled confirmed request frees a place; a rejected one cannot be canceled.
+	cancel := func(user, request int64) string { return fmt.Sprintf("/users/%d/requests/%d/cancel", user, request) }
+	f.expect(t, http.StatusNotFound, http.MethodPatch, cancel(guests[1], ids[0]), "")
+	if got := f.expect(t, http.StatusOK, http.MethodPatch, cancel(guests[0], ids[0]), ""); got["status"] != "CANCELED" {
+		t.Errorf("canceled = %v", got)
+	}
+	f.expect(t, http.StatusConflict, http.MethodPatch, cancel(guests[2], ids[2]), "")
+	if list := decode[[]map[string]any](t, f.do(t, http.MethodGet, "/events?onlyAvailable=true", "")); len(list) != 1 {
+		t.Errorf("a freed place is not seen: %v", list)
+	}
+	again := f.expect(t, http.StatusCreated, http.MethodPost, join(guests[0], meeting), "")
+	if again["status"] != "PENDING" || idOf(t, again) == ids[0] {
+		t.Errorf("new request = %v", again)
+	}
+
+	// An event without moderation confirms at once, up to its limit.
+	open := newEvent("Открытая", 1, false, true)
+	if r := f.expect(t, http.StatusCreated, http.MethodPost, join(guests[0], open), ""); r["status"] != "CONFIRMED" {
+		t.Errorf("request = %v", r)
+	}
+	f.expect(t, http.StatusConflict, http.MethodPost, join(guests[1], open), "")
+	unlimited := newEvent("Без лимита", 0, true, true)
+	if r := f.expect(t, http.StatusCreated, http.MethodPost, join(guests[1], unlimited), ""); r["status"] != "CONFIRMED" {
+		t.Errorf("request = %v", r)
+	}
+
+	// Rejecting.
+	pendingID := idOf(t, again)
+	rej := f.expect(t, http.StatusOK, http.MethodPatch, forEvent, fmt.Sprintf(`{"requestIds":[%d],"status":"REJECTED"}`, pendingID))
+	if r, _ := rej["rejectedRequests"].([]any); len(r) != 1 {
+		t.Errorf("rejected = %v", rej)
+	}
+	f.expect(t, http.StatusConflict, http.MethodPost, join(guests[0], meeting), "") // a refusal stands
+
+	// Users who took part in events cannot be deleted.
+	f.expect(t, http.StatusConflict, http.MethodDelete, fmt.Sprintf("/admin/users/%d", guests[0]), "")
 }

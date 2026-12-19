@@ -133,8 +133,9 @@ type Event struct {
 	RequestModeration bool
 	State             State
 
-	// ConfirmedRequests and Views come from other parts of the system and are
-	// filled in by the code that assembles a response, not by the store.
+	// ConfirmedRequests is the number of requests that have a place; the store
+	// counts it. Views come from the statistics and are filled in by the
+	// service.
 	ConfirmedRequests int64
 	Views             int64
 }

@@ -41,7 +41,8 @@ const (
 	e.id, e.title, e.annotation, e.description,
 	e.category_id, c.name, e.initiator_id, u.name,
 	e.lat, e.lon, e.event_date, e.created_on, e.published_on,
-	e.paid, e.participant_limit, e.request_moderation, e.state`
+	e.paid, e.participant_limit, e.request_moderation, e.state,
+	(SELECT count(*) FROM requests c WHERE c.event_id = e.id AND c.status = 'CONFIRMED')`
 
 	eventJoins = `
 	JOIN categories c ON c.id = e.category_id
@@ -60,7 +61,7 @@ func scanEvent(row pgx.Row) (event.Event, error) {
 		&e.ID, &e.Title, &e.Annotation, &e.Description,
 		&e.Category.ID, &e.Category.Name, &e.Initiator.ID, &e.Initiator.Name,
 		&e.Location.Lat, &e.Location.Lon, &e.EventDate, &e.CreatedOn, &published,
-		&e.Paid, &e.ParticipantLimit, &e.RequestModeration, &state,
+		&e.Paid, &e.ParticipantLimit, &e.RequestModeration, &state, &e.ConfirmedRequests,
 	)
 	if err != nil {
 		return event.Event{}, err
@@ -227,13 +228,14 @@ WHERE e.state = 'PUBLISHED'
   AND ($3::boolean IS NULL OR e.paid = $3)
   AND ($4::timestamptz IS NULL OR e.event_date >= $4)
   AND ($5::timestamptz IS NULL OR e.event_date <= $5)
+  AND (NOT $8::boolean OR e.participant_limit = 0 OR e.participant_limit > (
+        SELECT count(*) FROM requests c WHERE c.event_id = e.id AND c.status = 'CONFIRMED'))
 ORDER BY e.event_date, e.id
 LIMIT $6 OFFSET $7`
 
 // SearchPublic returns the published events that match f, soonest first.
 //
-// f.OnlyAvailable has no effect yet: no one can take a place before
-// participation requests exist, so every event has free places.
+// With f.OnlyAvailable, events whose places are all taken are left out.
 func (s *EventStore) SearchPublic(ctx context.Context, f event.PublicFilter, page *paging.Page) ([]event.Event, error) {
 	var pattern *string
 	if f.Text != "" {
@@ -247,7 +249,7 @@ func (s *EventStore) SearchPublic(ctx context.Context, f event.PublicFilter, pag
 		limit, offset = &page.Size, page.From
 	}
 	rows, err := s.pool.Query(ctx, searchPublicEvents,
-		pattern, idList(f.Categories), f.Paid, f.RangeStart, f.RangeEnd, limit, offset)
+		pattern, idList(f.Categories), f.Paid, f.RangeStart, f.RangeEnd, limit, offset, f.OnlyAvailable)
 	if err != nil {
 		return nil, fmt.Errorf("query events: %w", err)
 	}

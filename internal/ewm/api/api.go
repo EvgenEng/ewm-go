@@ -10,6 +10,7 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
+	"github.com/EvgenEng/ewm-go/internal/ewm/request"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
@@ -42,6 +43,15 @@ type Events interface {
 	GetPublic(ctx context.Context, id int64, v event.Visit) (event.Event, error)
 }
 
+// Requests is what the handlers need from the request service.
+type Requests interface {
+	Create(ctx context.Context, userID, eventID int64) (request.Request, error)
+	ListByUser(ctx context.Context, userID int64) ([]request.Request, error)
+	ListByEvent(ctx context.Context, userID, eventID int64) ([]request.Request, error)
+	Cancel(ctx context.Context, userID, requestID int64) (request.Request, error)
+	Moderate(ctx context.Context, userID, eventID int64, ids []int64, decision request.Status) (request.Result, error)
+}
+
 // Pinger reports whether a dependency is reachable.
 type Pinger interface {
 	Ping(ctx context.Context) error
@@ -52,13 +62,14 @@ type Handler struct {
 	users      Users
 	categories Categories
 	events     Events
+	requests   Requests
 	db         Pinger
 	log        *slog.Logger
 }
 
 // New returns the http.Handler of the service. db backs the health check.
-func New(users Users, categories Categories, events Events, db Pinger, log *slog.Logger) http.Handler {
-	h := &Handler{users: users, categories: categories, events: events, db: db, log: log}
+func New(users Users, categories Categories, events Events, requests Requests, db Pinger, log *slog.Logger) http.Handler {
+	h := &Handler{users: users, categories: categories, events: events, requests: requests, db: db, log: log}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /admin/users", h.createUser)
@@ -75,6 +86,12 @@ func New(users Users, categories Categories, events Events, db Pinger, log *slog
 	mux.HandleFunc("GET /users/{userId}/events", h.listUserEvents)
 	mux.HandleFunc("GET /users/{userId}/events/{eventId}", h.getUserEvent)
 	mux.HandleFunc("PATCH /users/{userId}/events/{eventId}", h.updateUserEvent)
+
+	mux.HandleFunc("GET /users/{userId}/events/{eventId}/requests", h.listEventRequests)
+	mux.HandleFunc("PATCH /users/{userId}/events/{eventId}/requests", h.moderateRequests)
+	mux.HandleFunc("POST /users/{userId}/requests", h.createRequest)
+	mux.HandleFunc("GET /users/{userId}/requests", h.listUserRequests)
+	mux.HandleFunc("PATCH /users/{userId}/requests/{requestId}/cancel", h.cancelRequest)
 
 	mux.HandleFunc("GET /admin/events", h.searchEvents)
 	mux.HandleFunc("PATCH /admin/events/{eventId}", h.updateAdminEvent)

@@ -55,7 +55,7 @@ expect 404 status "$main/categories/9999"
 
 echo "== events"
 future=$(date -u -d '+3 days' '+%Y-%m-%d %H:%M:%S')
-event='{"title":"Концерт в парке","annotation":"Большой концерт под открытым небом","description":"Подробное описание большого концерта","category":1,"eventDate":"'"$future"'","location":{"lat":55.75,"lon":37.62}}'
+event='{"title":"Концерт в парке","annotation":"Большой концерт под открытым небом","description":"Подробное описание большого концерта","category":1,"eventDate":"'"$future"'","location":{"lat":55.75,"lon":37.62},"participantLimit":5}'
 expect 201 status -X POST "$main/users/1/events" -H 'Content-Type: application/json' -d "$event"
 expect 404 status -X POST "$main/users/999/events" -H 'Content-Type: application/json' -d "$event"
 expect 404 status "$main/users/2/events/1"
@@ -73,7 +73,22 @@ expect 400 status "$main/events?sort=POPULAR"
 curl -fsS -G "$stats/stats" --data-urlencode 'start=2000-01-01 00:00:00' --data-urlencode 'end=2100-01-01 00:00:00' \
   --data-urlencode 'uris=/events/1' | grep -q '"uri":"/events/1"'
 
+
+echo "== requests"
+guest='{"name":"Анна Гостья","email":"anna.guest@practicummail.ru"}'
+# A rejected insert still uses up an id, so the guest's id is read, not guessed.
+guest_id=$(curl -fsS -X POST "$main/admin/users" -H 'Content-Type: application/json' -d "$guest" | sed 's/.*"id":\([0-9]*\).*/\1/')
+expect 409 status -X POST "$main/users/1/requests?eventId=1"
+expect 201 status -X POST "$main/users/$guest_id/requests?eventId=1"
+expect 409 status -X POST "$main/users/$guest_id/requests?eventId=1"
+curl -fsS "$main/users/1/events/1/requests" | grep -q '"status":"PENDING"'
+curl -fsS -X PATCH "$main/users/1/events/1/requests" -H 'Content-Type: application/json' \
+  -d '{"requestIds":[1],"status":"CONFIRMED"}' | grep -q '"confirmedRequests":\[{'
+curl -fsS "$main/events/1" | grep -q '"confirmedRequests":1'
+expect 200 status -X PATCH "$main/users/$guest_id/requests/1/cancel"
+
 expect 409 status -X DELETE "$main/admin/categories/1"
 expect 409 status -X DELETE "$main/admin/users/1"
+expect 409 status -X DELETE "$main/admin/users/$guest_id"
 
 echo "smoke test passed"

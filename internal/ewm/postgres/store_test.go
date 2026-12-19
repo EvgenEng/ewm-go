@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/ewm/postgres"
+	"github.com/EvgenEng/ewm-go/internal/ewm/request"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
 	"github.com/EvgenEng/ewm-go/internal/pgdb/pgtest"
 )
@@ -303,6 +305,7 @@ func TestContextCancellation(t *testing.T) {
 
 // eventFixture is a user and a category to hang events on.
 type eventFixture struct {
+	pool     *pgxpool.Pool
 	events   *postgres.EventStore
 	users    *postgres.UserStore
 	cats     *postgres.CategoryStore
@@ -315,6 +318,7 @@ func newEventFixture(t *testing.T) eventFixture {
 	ctx := context.Background()
 	pool := newPool(t)
 	f := eventFixture{
+		pool:   pool,
 		events: postgres.NewEventStore(pool),
 		users:  postgres.NewUserStore(pool),
 		cats:   postgres.NewCategoryStore(pool),
@@ -640,4 +644,232 @@ func TestEventSearchPublic(t *testing.T) {
 	if err != nil || !slices.Equal(titles(page), []string{"два", "три"}) {
 		t.Errorf("page = %v, %v", titles(page), err)
 	}
+}
+
+// requestFixture adds a published event with a limit of places and a crowd of
+// users who might want to join it.
+type requestFixture struct {
+	eventFixture
+	requests *postgres.RequestStore
+	event    event.Event
+	crowd    []user.User
+}
+
+func newRequestFixture(t *testing.T, limit int, moderation bool, crowd int) requestFixture {
+	t.Helper()
+	ctx := context.Background()
+	base := newEventFixture(t)
+	f := requestFixture{eventFixture: base, requests: postgres.NewRequestStore(base.pool)}
+
+	e := base.newEvent("Концерт", eventDate)
+	e.State, e.PublishedOn = event.Published, eventDate.Add(-time.Hour)
+	e.ParticipantLimit, e.RequestModeration = limit, moderation
+	var err error
+	if f.event, err = base.events.Add(ctx, e); err != nil {
+		t.Fatal(err)
+	}
+	for i := range crowd {
+		u, err := base.users.Add(ctx, mustUser(t, fmt.Sprintf("Гость %d", i), fmt.Sprintf("guest%d@example.com", i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.crowd = append(f.crowd, u)
+	}
+	return f
+}
+
+func (f requestFixture) join(t *testing.T, u user.User) (request.Request, error) {
+	t.Helper()
+	return f.requests.Create(context.Background(), f.event.ID, u.ID, eventDate, func(info request.EventInfo) (request.Status, error) {
+		return request.StatusForNew(info, u.ID)
+	})
+}
+
+func TestRequestCreate(t *testing.T) {
+	f := newRequestFixture(t, 2, true, 3)
+
+	r, err := f.join(t, f.crowd[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.ID == 0 || r.Status != request.Pending || r.Event != f.event.ID || r.Requester != f.crowd[0].ID || !r.Created.Equal(eventDate) {
+		t.Errorf("request = %+v", r)
+	}
+
+	_, err = f.join(t, f.crowd[0])
+	wantKind(t, err, apperr.Conflict)
+	_, err = f.join(t, f.author)
+	wantKind(t, err, apperr.Conflict)
+
+	_, err = f.requests.Create(context.Background(), 9999, f.crowd[1].ID, eventDate, func(request.EventInfo) (request.Status, error) {
+		return request.Pending, nil
+	})
+	wantKind(t, err, apperr.NotFound)
+
+	ghost := user.User{ID: 9999}
+	_, err = f.join(t, ghost)
+	wantKind(t, err, apperr.NotFound)
+	if !strings.Contains(err.Error(), "user") {
+		t.Errorf("err = %v, want it to name the user", err)
+	}
+}
+
+func TestRequestListsAndCancel(t *testing.T) {
+	ctx := context.Background()
+	f := newRequestFixture(t, 5, true, 2)
+	a, err := f.join(t, f.crowd[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.join(t, f.crowd[1]); err != nil {
+		t.Fatal(err)
+	}
+
+	own, err := f.requests.ListByRequester(ctx, f.crowd[0].ID)
+	if err != nil || len(own) != 1 || own[0].ID != a.ID {
+		t.Errorf("own = %v, %v", own, err)
+	}
+	_, err = f.requests.ListByRequester(ctx, 9999)
+	wantKind(t, err, apperr.NotFound)
+
+	byEvent, err := f.requests.ListByEvent(ctx, f.event.ID, func(request.EventInfo) error { return nil })
+	if err != nil || len(byEvent) != 2 || byEvent[0].ID > byEvent[1].ID {
+		t.Errorf("byEvent = %v, %v", byEvent, err)
+	}
+	_, err = f.requests.ListByEvent(ctx, f.event.ID, func(request.EventInfo) error { return apperr.New(apperr.NotFound, "no") })
+	wantKind(t, err, apperr.NotFound)
+	_, err = f.requests.ListByEvent(ctx, 9999, func(request.EventInfo) error { return nil })
+	wantKind(t, err, apperr.NotFound)
+
+	// Cancel: the owner only, and repeatedly without harm.
+	_, err = f.requests.Cancel(ctx, f.crowd[1].ID, a.ID)
+	wantKind(t, err, apperr.NotFound)
+	_, err = f.requests.Cancel(ctx, f.crowd[0].ID, 9999)
+	wantKind(t, err, apperr.NotFound)
+	for range 2 {
+		c, err := f.requests.Cancel(ctx, f.crowd[0].ID, a.ID)
+		if err != nil || c.Status != request.Canceled {
+			t.Fatalf("Cancel = %+v, %v", c, err)
+		}
+	}
+
+	// A canceled request does not block a new one, a rejected one does.
+	again, err := f.join(t, f.crowd[0])
+	if err != nil || again.ID == a.ID || again.Status != request.Pending {
+		t.Fatalf("second request = %+v, %v", again, err)
+	}
+	if _, err := f.requests.Decide(ctx, f.event.ID, func(_ request.EventInfo, all []request.Request) ([]request.Request, error) {
+		for _, r := range all {
+			if r.ID == again.ID {
+				r.Status = request.Rejected
+				return []request.Request{r}, nil
+			}
+		}
+		return nil, errors.New("request not found")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.join(t, f.crowd[0])
+	wantKind(t, err, apperr.Conflict)
+	_, err = f.requests.Cancel(ctx, f.crowd[0].ID, again.ID)
+	wantKind(t, err, apperr.Conflict)
+}
+
+// However many people ask at once, no more than the limit get a place.
+func TestRequestLimitHoldsUnderConcurrency(t *testing.T) {
+	const limit, guests = 3, 20
+	f := newRequestFixture(t, limit, false, guests)
+
+	var confirmed, refused atomic.Int32
+	var wg sync.WaitGroup
+	for _, u := range f.crowd {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := f.join(t, u)
+			switch {
+			case err == nil && r.Status == request.Confirmed:
+				confirmed.Add(1)
+			case err != nil:
+				refused.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if confirmed.Load() != limit || refused.Load() != guests-limit {
+		t.Errorf("confirmed = %d, refused = %d; want %d and %d", confirmed.Load(), refused.Load(), limit, guests-limit)
+	}
+	got, err := f.events.Get(context.Background(), f.event.ID)
+	if err != nil || got.ConfirmedRequests != limit {
+		t.Errorf("event.ConfirmedRequests = %d, %v", got.ConfirmedRequests, err)
+	}
+}
+
+func TestRequestDecideAndEventCounters(t *testing.T) {
+	ctx := context.Background()
+	f := newRequestFixture(t, 2, true, 4)
+	for _, u := range f.crowd {
+		if _, err := f.join(t, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := paging.Page{Size: 10}
+	available := func() int {
+		t.Helper()
+		events, err := f.events.SearchPublic(ctx, event.PublicFilter{OnlyAvailable: true}, &page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(events)
+	}
+	if got := available(); got != 1 {
+		t.Fatalf("available before = %d, want 1", got)
+	}
+
+	changed, err := f.requests.Decide(ctx, f.event.ID, func(info request.EventInfo, all []request.Request) ([]request.Request, error) {
+		if info.Confirmed != 0 || len(all) != 4 {
+			t.Errorf("info = %+v, %d requests", info, len(all))
+		}
+		return request.Moderate(info, f.author.ID, all, []int64{all[0].ID, all[1].ID}, request.Confirmed)
+	})
+	if err != nil || len(changed) != 4 {
+		t.Fatalf("changed = %v, %v", changed, err)
+	}
+
+	got, err := f.events.Get(ctx, f.event.ID)
+	if err != nil || got.ConfirmedRequests != 2 {
+		t.Errorf("ConfirmedRequests = %d, %v", got.ConfirmedRequests, err)
+	}
+	if n := available(); n != 0 {
+		t.Errorf("a full event is still listed as available")
+	}
+	all, _ := f.events.SearchPublic(ctx, event.PublicFilter{}, &page)
+	if len(all) != 1 || all[0].ConfirmedRequests != 2 {
+		t.Errorf("search = %+v", all)
+	}
+
+	// A canceled confirmed request frees a place.
+	own, _ := f.requests.ListByRequester(ctx, f.crowd[0].ID)
+	if _, err := f.requests.Cancel(ctx, f.crowd[0].ID, own[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := available(); n != 1 {
+		t.Errorf("a freed place is not seen")
+	}
+
+	// A failing decision changes nothing.
+	_, err = f.requests.Decide(ctx, f.event.ID, func(request.EventInfo, []request.Request) ([]request.Request, error) {
+		return nil, apperr.New(apperr.Conflict, "no")
+	})
+	wantKind(t, err, apperr.Conflict)
+	_, err = f.requests.Decide(ctx, 9999, func(request.EventInfo, []request.Request) ([]request.Request, error) { return nil, nil })
+	wantKind(t, err, apperr.NotFound)
+}
+
+func TestDeleteOfUserWithRequestsIsAConflict(t *testing.T) {
+	f := newRequestFixture(t, 0, true, 1)
+	if _, err := f.join(t, f.crowd[0]); err != nil {
+		t.Fatal(err)
+	}
+	wantKind(t, f.users.Delete(context.Background(), f.crowd[0].ID), apperr.Conflict)
 }
