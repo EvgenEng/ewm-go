@@ -386,36 +386,9 @@ func TestPatternsListEveryRoute(t *testing.T) {
 	}
 }
 
-// notDocumentedYet lists the routes whose OpenAPI description is still to come.
-var notDocumentedYet = map[string]bool{
-	"GET /users/{userId}/events/{eventId}/requests":     true,
-	"PATCH /users/{userId}/events/{eventId}/requests":   true,
-	"POST /users/{userId}/requests":                     true,
-	"GET /users/{userId}/requests":                      true,
-	"PATCH /users/{userId}/requests/{requestId}/cancel": true,
-	"POST /admin/compilations":                          true,
-	"PATCH /admin/compilations/{compId}":                true,
-	"DELETE /admin/compilations/{compId}":               true,
-	"GET /compilations":                                 true,
-	"GET /compilations/{compId}":                        true,
-	"POST /users/{userId}/events/{eventId}/comments":    true,
-	"GET /users/{userId}/comments":                      true,
-	"PATCH /users/{userId}/comments/{commentId}":        true,
-	"DELETE /users/{userId}/comments/{commentId}":       true,
-	"GET /events/{id}/comments":                         true,
-	"GET /admin/comments":                               true,
-	"DELETE /admin/comments/{commentId}":                true,
-}
-
 func TestOpenAPIMatchesRoutes(t *testing.T) {
-	var patterns []string
-	for _, p := range api.Patterns() {
-		if !notDocumentedYet[p] {
-			patterns = append(patterns, p)
-		}
-	}
 	contract := openapitest.Load(t, api.OpenAPI())
-	contract.CheckRoutes(t, patterns, []string{"GET /readyz", "GET /metrics"})
+	contract.CheckRoutes(t, api.Patterns(), []string{"GET /readyz", "GET /metrics"})
 }
 
 func TestOpenAPIIsServed(t *testing.T) {

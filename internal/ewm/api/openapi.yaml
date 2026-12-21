@@ -500,6 +500,449 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/Internal'
+  /users/{userId}/requests:
+    post:
+      tags: [Private, requests]
+      operationId: addParticipationRequest
+      summary: Ask to take part in an event
+      description: |
+        The request is CONFIRMED at once when the event needs no moderation or
+        has no limit, otherwise it is PENDING. The initiator cannot take part
+        in their own event, only a published event with room left accepts
+        requests, and a user asks only once.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - name: eventId
+          in: query
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '201':
+          description: The request is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParticipationRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+    get:
+      tags: [Private, requests]
+      operationId: getUserRequests
+      summary: List the requests of a user
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: The requests of the user in other events; an empty list when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ParticipationRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /users/{userId}/requests/{requestId}/cancel:
+    patch:
+      tags: [Private, requests]
+      operationId: cancelRequest
+      summary: Cancel a request
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: The request is canceled.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ParticipationRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /users/{userId}/events/{eventId}/requests:
+    get:
+      tags: [Private, requests]
+      operationId: getEventRequests
+      summary: List the requests to an event of a user
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/EventId'
+      responses:
+        '200':
+          description: The requests; an empty list when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ParticipationRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+    patch:
+      tags: [Private, requests]
+      operationId: changeRequestStatus
+      summary: Confirm or reject requests to an event
+      description: |
+        Only the initiator of the event can moderate. Only PENDING requests
+        can be changed, and requests cannot be confirmed beyond the
+        participant limit.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/EventId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestStatusUpdate'
+      responses:
+        '200':
+          description: The result of the moderation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestStatusUpdateResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /admin/compilations:
+    post:
+      tags: [Admin, compilations]
+      operationId: saveCompilation
+      summary: Add a compilation
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewCompilation'
+      responses:
+        '201':
+          description: The compilation is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Compilation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /admin/compilations/{compId}:
+    patch:
+      tags: [Admin, compilations]
+      operationId: updateCompilation
+      summary: Change a compilation
+      description: Fields that are absent stay as they are; a list of events replaces the old one.
+      parameters:
+        - $ref: '#/components/parameters/CompId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateCompilation'
+      responses:
+        '200':
+          description: The compilation is changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Compilation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+    delete:
+      tags: [Admin, compilations]
+      operationId: deleteCompilation
+      summary: Delete a compilation
+      parameters:
+        - $ref: '#/components/parameters/CompId'
+      responses:
+        '204':
+          description: The compilation is deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /compilations:
+    get:
+      tags: [Public, compilations]
+      operationId: getCompilations
+      summary: List compilations
+      parameters:
+        - name: pinned
+          in: query
+          description: Only pinned or only not pinned compilations.
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: The compilations; an empty list when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Compilation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /compilations/{compId}:
+    get:
+      tags: [Public, compilations]
+      operationId: getCompilation
+      summary: Get a compilation
+      parameters:
+        - $ref: '#/components/parameters/CompId'
+      responses:
+        '200':
+          description: The compilation.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Compilation'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /users/{userId}/events/{eventId}/comments:
+    post:
+      tags: [Private, comments]
+      operationId: addComment
+      summary: Comment on an event
+      description: Only a published event can be commented on.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/EventId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewComment'
+      responses:
+        '201':
+          description: The comment is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Comment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /users/{userId}/comments:
+    get:
+      tags: [Private, comments]
+      operationId: getUserComments
+      summary: List the comments of a user
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: The comments; an empty list when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Comment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /users/{userId}/comments/{commentId}:
+    patch:
+      tags: [Private, comments]
+      operationId: editComment
+      summary: Edit own comment
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/CommentId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewComment'
+      responses:
+        '200':
+          description: The comment is changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Comment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+    delete:
+      tags: [Private, comments]
+      operationId: deleteOwnComment
+      summary: Delete own comment
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/CommentId'
+      responses:
+        '204':
+          description: The comment is deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /events/{id}/comments:
+    get:
+      tags: [Public, comments]
+      operationId: getEventComments
+      summary: List the comments on an event
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: The comments; an empty list when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Comment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /admin/comments:
+    get:
+      tags: [Admin, comments]
+      operationId: searchComments
+      summary: Search comments
+      parameters:
+        - name: users
+          in: query
+          description: Identifiers of the authors.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: integer
+              format: int64
+              minimum: 1
+        - name: events
+          in: query
+          description: Identifiers of the events.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: integer
+              format: int64
+              minimum: 1
+        - $ref: '#/components/parameters/RangeStart'
+        - $ref: '#/components/parameters/RangeEnd'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: The comments; an empty list when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Comment'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /admin/comments/{commentId}:
+    delete:
+      tags: [Admin, comments]
+      operationId: deleteComment
+      summary: Delete a comment
+      parameters:
+        - $ref: '#/components/parameters/CommentId'
+      responses:
+        '204':
+          description: The comment is deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
   /healthz:
     get:
       tags: [Operations]
