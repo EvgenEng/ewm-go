@@ -123,8 +123,9 @@ func (s *EventStore) Get(ctx context.Context, id int64) (event.Event, error) {
 // ListByInitiator returns a window of the events of one author.
 func (s *EventStore) ListByInitiator(ctx context.Context, userID int64, page paging.Page) ([]event.Event, error) {
 	rows, err := s.pool.Query(ctx,
-		selectEvents+` WHERE e.initiator_id = $1 ORDER BY e.id LIMIT $2 OFFSET $3`,
-		userID, page.Size, page.From)
+		selectEvents+` WHERE e.initiator_id = $1 AND ($4::bigint IS NULL OR e.id > $4)
+		ORDER BY e.id LIMIT $2 OFFSET $3`,
+		userID, page.Size, page.From, page.AfterID())
 	if err != nil {
 		return nil, fmt.Errorf("query events: %w", err)
 	}
@@ -139,6 +140,7 @@ WHERE ($1::bigint[] IS NULL OR e.initiator_id = ANY($1))
   AND ($3::bigint[] IS NULL OR e.category_id = ANY($3))
   AND ($4::timestamptz IS NULL OR e.event_date >= $4)
   AND ($5::timestamptz IS NULL OR e.event_date <= $5)
+  AND ($8::bigint IS NULL OR e.id > $8)
 ORDER BY e.id
 LIMIT $6 OFFSET $7`
 
@@ -149,7 +151,7 @@ func (s *EventStore) Search(ctx context.Context, f event.AdminFilter, page pagin
 		states = append(states, string(st))
 	}
 	rows, err := s.pool.Query(ctx, searchEvents,
-		idList(f.Users), states, idList(f.Categories), f.RangeStart, f.RangeEnd, page.Size, page.From)
+		idList(f.Users), states, idList(f.Categories), f.RangeStart, f.RangeEnd, page.Size, page.From, page.AfterID())
 	if err != nil {
 		return nil, fmt.Errorf("query events: %w", err)
 	}

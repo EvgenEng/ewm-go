@@ -42,14 +42,16 @@ func (s *UserStore) Add(ctx context.Context, u user.User) (user.User, error) {
 const selectUsers = `
 SELECT id, name, email
 FROM users
-WHERE $1::bigint[] IS NULL OR id = ANY($1)
+WHERE ($1::bigint[] IS NULL OR id = ANY($1))
+  AND ($4::bigint IS NULL OR id > $4)
 ORDER BY id
 LIMIT $2 OFFSET $3`
 
 // List returns a window of users ordered by ID, optionally only those whose
-// ID is in ids.
+// ID is in ids. A page that starts after a cursor continues the list after
+// that ID instead of skipping page.From users.
 func (s *UserStore) List(ctx context.Context, ids []int64, page paging.Page) ([]user.User, error) {
-	rows, err := s.pool.Query(ctx, selectUsers, idList(ids), page.Size, page.From)
+	rows, err := s.pool.Query(ctx, selectUsers, idList(ids), page.Size, page.From, page.AfterID())
 	if err != nil {
 		return nil, fmt.Errorf("query users: %w", err)
 	}
