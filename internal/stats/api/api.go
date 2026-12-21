@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	_ "embed"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -13,6 +14,14 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 	"github.com/EvgenEng/ewm-go/internal/stats"
 )
+
+// openAPI is the OpenAPI document of the service, served at /openapi.yaml.
+//
+//go:embed openapi.yaml
+var openAPI []byte
+
+// OpenAPI returns the OpenAPI document of the statistics service.
+func OpenAPI() []byte { return openAPI }
 
 // Service is what the handlers need from the domain.
 type Service interface {
@@ -55,6 +64,7 @@ func (h *Handler) routes() []route {
 		{"POST /hit", h.hit},
 		{"GET /stats", h.stats},
 		{"GET /healthz", h.health},
+		{"GET /openapi.yaml", httpx.Spec(openAPI)},
 	}
 }
 

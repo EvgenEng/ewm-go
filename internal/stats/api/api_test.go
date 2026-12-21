@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/EvgenEng/ewm-go/internal/apperr"
+	"github.com/EvgenEng/ewm-go/internal/openapitest"
 	"github.com/EvgenEng/ewm-go/internal/stats"
 	"github.com/EvgenEng/ewm-go/internal/stats/api"
 )
@@ -285,7 +286,12 @@ func TestHealth(t *testing.T) {
 func TestPatternsListEveryRoute(t *testing.T) {
 	got := api.Patterns()
 	slices.Sort(got)
-	if want := []string{"GET /healthz", "GET /stats", "POST /hit"}; !slices.Equal(got, want) {
+	if want := []string{"GET /healthz", "GET /openapi.yaml", "GET /stats", "POST /hit"}; !slices.Equal(got, want) {
 		t.Errorf("patterns = %v, want %v", got, want)
 	}
+}
+
+func TestOpenAPIMatchesRoutes(t *testing.T) {
+	contract := openapitest.Load(t, api.OpenAPI())
+	contract.CheckRoutes(t, api.Patterns(), []string{"GET /readyz", "GET /metrics"})
 }
