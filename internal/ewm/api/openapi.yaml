@@ -224,6 +224,282 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/Internal'
+  /users/{userId}/events:
+    post:
+      tags: [Private, events]
+      operationId: createEvent
+      summary: Add an event
+      description: The event starts as PENDING. Its date must be at least two hours ahead.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewEvent'
+      responses:
+        '201':
+          description: The event is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventFull'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+    get:
+      tags: [Private, events]
+      operationId: getUserEvents
+      summary: List the events of a user
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: The events of the user; an empty list when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventShort'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /users/{userId}/events/{eventId}:
+    get:
+      tags: [Private, events]
+      operationId: getUserEvent
+      summary: Get an event of a user
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/EventId'
+      responses:
+        '200':
+          description: The event.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventFull'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+    patch:
+      tags: [Private, events]
+      operationId: updateUserEvent
+      summary: Change an event of a user
+      description: Only a PENDING or CANCELED event can be changed, and its new date must be at least two hours ahead.
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+        - $ref: '#/components/parameters/EventId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEventUser'
+      responses:
+        '200':
+          description: The event is changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventFull'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /admin/events:
+    get:
+      tags: [Admin, events]
+      operationId: searchAdminEvents
+      summary: Search events
+      description: Every filter is optional; filters are combined with AND. The events are listed in the order of their identifiers.
+      parameters:
+        - name: users
+          in: query
+          description: Identifiers of the initiators.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: integer
+              format: int64
+              minimum: 1
+        - name: states
+          in: query
+          description: States of the events.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              $ref: '#/components/schemas/EventState'
+        - name: categories
+          in: query
+          description: Identifiers of the categories.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: integer
+              format: int64
+              minimum: 1
+        - $ref: '#/components/parameters/RangeStart'
+        - $ref: '#/components/parameters/RangeEnd'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: The events; an empty list when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventFull'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /admin/events/{eventId}:
+    patch:
+      tags: [Admin, events]
+      operationId: updateAdminEvent
+      summary: Change and moderate an event
+      description: |
+        The event can be published only while it is PENDING, and at least an
+        hour before its date. A published event cannot be rejected.
+      parameters:
+        - $ref: '#/components/parameters/EventId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEventAdmin'
+      responses:
+        '200':
+          description: The event is changed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventFull'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /events:
+    get:
+      tags: [Public, events]
+      operationId: getEvents
+      summary: Search published events
+      description: |
+        Only PUBLISHED events are found. Without a time range the events that
+        have not started yet are returned, the earliest first (or the most viewed
+        first with `sort=VIEWS`). The visit is sent to the statistics
+        service, and `views` come from there.
+      parameters:
+        - name: text
+          in: query
+          description: Text to look for in the annotation and the title, ignoring case.
+          schema:
+            type: string
+        - name: categories
+          in: query
+          description: Identifiers of the categories.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: integer
+              format: int64
+              minimum: 1
+        - name: paid
+          in: query
+          description: Only paid or only free events.
+          schema:
+            type: boolean
+        - $ref: '#/components/parameters/RangeStart'
+        - $ref: '#/components/parameters/RangeEnd'
+        - name: onlyAvailable
+          in: query
+          description: Only events that still have room for participants.
+          schema:
+            type: boolean
+            default: false
+        - name: sort
+          in: query
+          description: The order of the list; by date when absent.
+          schema:
+            type: string
+            enum: [EVENT_DATE, VIEWS]
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: The events; an empty list when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EventShort'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /events/{id}:
+    get:
+      tags: [Public, events]
+      operationId: getEvent
+      summary: Get a published event
+      description: The visit is sent to the statistics service, and `views` are read from there.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+            format: int64
+            minimum: 1
+      responses:
+        '200':
+          description: The event.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EventFull'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
   /healthz:
     get:
       tags: [Operations]

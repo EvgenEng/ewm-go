@@ -388,19 +388,11 @@ func TestPatternsListEveryRoute(t *testing.T) {
 
 // notDocumentedYet lists the routes whose OpenAPI description is still to come.
 var notDocumentedYet = map[string]bool{
-	"POST /users/{userId}/events":                       true,
-	"GET /users/{userId}/events":                        true,
-	"GET /users/{userId}/events/{eventId}":              true,
-	"PATCH /users/{userId}/events/{eventId}":            true,
 	"GET /users/{userId}/events/{eventId}/requests":     true,
 	"PATCH /users/{userId}/events/{eventId}/requests":   true,
 	"POST /users/{userId}/requests":                     true,
 	"GET /users/{userId}/requests":                      true,
 	"PATCH /users/{userId}/requests/{requestId}/cancel": true,
-	"GET /admin/events":                                 true,
-	"PATCH /admin/events/{eventId}":                     true,
-	"GET /events":                                       true,
-	"GET /events/{id}":                                  true,
 	"POST /admin/compilations":                          true,
 	"PATCH /admin/compilations/{compId}":                true,
 	"DELETE /admin/compilations/{compId}":               true,
