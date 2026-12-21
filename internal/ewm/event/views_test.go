@@ -175,3 +175,47 @@ func TestRunSurvivesFailures(t *testing.T) {
 	cancel()
 	<-done
 }
+
+type recordedSync struct {
+	took    time.Duration
+	changed int64
+	err     error
+}
+
+type fakeObserver struct{ syncs []recordedSync }
+
+func (f *fakeObserver) Synced(took time.Duration, changed int64, err error) {
+	f.syncs = append(f.syncs, recordedSync{took, changed, err})
+}
+
+func TestSyncReportsToTheObserver(t *testing.T) {
+	obs := &fakeObserver{}
+	store := &fakeViewStore{ids: []int64{1, 2}}
+	source := &fakeSource{views: map[int64]int64{1: 4}}
+	sync := event.NewViewSync(store, source, quiet, event.WithSyncObserver(obs))
+
+	if _, err := sync.Sync(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	boom := errors.New("stats down")
+	source.err = boom
+	_, _ = sync.Sync(context.Background())
+
+	if len(obs.syncs) != 2 {
+		t.Fatalf("observed %d syncs, want 2", len(obs.syncs))
+	}
+	if obs.syncs[0].changed != 1 || obs.syncs[0].err != nil || obs.syncs[0].took < 0 {
+		t.Errorf("first = %+v", obs.syncs[0])
+	}
+	if !errors.Is(obs.syncs[1].err, boom) {
+		t.Errorf("second = %+v", obs.syncs[1])
+	}
+
+	// A sync interrupted by shutdown is not reported as a failure.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, _ = sync.Sync(ctx)
+	if len(obs.syncs) != 2 {
+		t.Errorf("a canceled sync was reported: %+v", obs.syncs)
+	}
+}

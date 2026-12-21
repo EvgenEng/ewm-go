@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/api"
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
@@ -23,6 +24,7 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/ewm/request"
 	"github.com/EvgenEng/ewm-go/internal/ewm/statsclient"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
+	"github.com/EvgenEng/ewm-go/internal/metrics"
 	"github.com/EvgenEng/ewm-go/internal/service"
 )
 
@@ -72,7 +74,7 @@ func newSpec(getenv func(string) string) service.Spec {
 		},
 		// Views are copied from stats-service into the events' table, so that
 		// lists can be ordered by them without asking it.
-		Workers: func(pool *pgxpool.Pool, log *slog.Logger) ([]service.Worker, error) {
+		Workers: func(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer) ([]service.Worker, error) {
 			stats, err := newStats(getenv)
 			if err != nil {
 				return nil, err
@@ -84,7 +86,8 @@ func newSpec(getenv func(string) string) service.Spec {
 			if stats == nil {
 				return nil, nil
 			}
-			viewSync := event.NewViewSync(postgres.NewEventStore(pool), stats, log)
+			viewSync := event.NewViewSync(postgres.NewEventStore(pool), stats, log,
+				event.WithSyncObserver(metrics.NewViewSync(reg)))
 			return []service.Worker{func(ctx context.Context) { viewSync.Run(ctx, every) }}, nil
 		},
 	}

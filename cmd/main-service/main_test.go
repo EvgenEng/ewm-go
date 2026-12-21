@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func env(vars map[string]string) func(string) string {
@@ -40,17 +42,26 @@ func TestNewStats(t *testing.T) {
 
 func TestWorkersOnlyWithStats(t *testing.T) {
 	spec := newSpec(env(nil))
-	workers, err := spec.Workers(nil, nil)
+	workers, err := spec.Workers(nil, nil, prometheus.NewRegistry())
 	if err != nil || len(workers) != 0 {
 		t.Errorf("without stats: %d workers, %v", len(workers), err)
 	}
 	spec = newSpec(env(map[string]string{"STATS_SERVICE_URL": "http://stats:9090"}))
-	workers, err = spec.Workers(nil, nil)
+	workers, err = spec.Workers(nil, nil, prometheus.NewRegistry())
 	if err != nil || len(workers) != 1 {
 		t.Errorf("with stats: %d workers, %v", len(workers), err)
 	}
+	// The job reports its metrics to the registry it was given.
+	reg := prometheus.NewRegistry()
+	if _, err := spec.Workers(nil, nil, reg); err != nil {
+		t.Fatal(err)
+	}
+	families, err := reg.Gather()
+	if err != nil || len(families) == 0 {
+		t.Errorf("no metrics registered: %v, %v", families, err)
+	}
 	spec = newSpec(env(map[string]string{"STATS_SERVICE_URL": "http://stats:9090", "VIEWS_SYNC_INTERVAL": "never"}))
-	if _, err = spec.Workers(nil, nil); err == nil {
+	if _, err = spec.Workers(nil, nil, prometheus.NewRegistry()); err == nil {
 		t.Error("a bad interval was accepted")
 	}
 }

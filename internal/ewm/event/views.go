@@ -34,21 +34,52 @@ type ViewSource interface {
 // is fine for thousands of events; far beyond that, the statistics would have
 // to tell which pages have changed since the last sync.
 type ViewSync struct {
-	store ViewStore
-	stats ViewSource
-	log   *slog.Logger
-	batch int
+	store    ViewStore
+	stats    ViewSource
+	log      *slog.Logger
+	batch    int
+	observer SyncObserver
+	now      func() time.Time
+}
+
+// SyncObserver is told how each sync went, for metrics.
+type SyncObserver interface {
+	// Synced reports a finished sync: how long it took, how many events it
+	// changed, and the error if it failed.
+	Synced(took time.Duration, changed int64, err error)
+}
+
+// SyncOption customizes a ViewSync.
+type SyncOption func(*ViewSync)
+
+// WithSyncObserver reports the outcome of every sync to o.
+func WithSyncObserver(o SyncObserver) SyncOption {
+	return func(v *ViewSync) { v.observer = o }
 }
 
 // NewViewSync returns a ViewSync that moves views from stats to store.
-func NewViewSync(store ViewStore, stats ViewSource, log *slog.Logger) *ViewSync {
-	return &ViewSync{store: store, stats: stats, log: log, batch: syncBatch}
+func NewViewSync(store ViewStore, stats ViewSource, log *slog.Logger, opts ...SyncOption) *ViewSync {
+	v := &ViewSync{store: store, stats: stats, log: log, batch: syncBatch, now: time.Now}
+	for _, opt := range opts {
+		opt(v)
+	}
+	return v
 }
 
 // Sync refreshes the views of all published events and returns how many events
 // changed. If the statistics fail, the views stay as they were from that
 // batch on; the next sync tries again.
 func (v *ViewSync) Sync(ctx context.Context) (int64, error) {
+	start := v.now()
+	changed, err := v.sync(ctx)
+	// A sync cut short by shutdown is not a failure worth reporting.
+	if v.observer != nil && ctx.Err() == nil {
+		v.observer.Synced(v.now().Sub(start), changed, err)
+	}
+	return changed, err
+}
+
+func (v *ViewSync) sync(ctx context.Context) (int64, error) {
 	var (
 		after   int64
 		changed int64

@@ -36,7 +36,8 @@ type Spec struct {
 	Handler func(pool *pgxpool.Pool, log *slog.Logger) (http.Handler, error)
 	// Workers builds background jobs that run next to the HTTP server. Each
 	// job must return soon after its context is canceled. It may be nil.
-	Workers func(pool *pgxpool.Pool, log *slog.Logger) ([]Worker, error)
+	// reg is where a job registers its metrics.
+	Workers func(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer) ([]Worker, error)
 }
 
 // Worker is a background job: it runs until ctx is canceled.
@@ -86,7 +87,7 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 	handler = httpx.Chain(root, httpx.RequestID(), httpMetrics.Middleware())
 	var workers []Worker
 	if spec.Workers != nil {
-		if workers, err = spec.Workers(pool, log); err != nil {
+		if workers, err = spec.Workers(pool, log, reg); err != nil {
 			return err
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/EvgenEng/ewm-go/internal/pgdb/pgtest"
 	"github.com/EvgenEng/ewm-go/internal/service"
@@ -162,7 +163,7 @@ func TestWorkersRunNextToTheServerAndAreAwaited(t *testing.T) {
 	addr := freeAddr(t)
 	spec := newSpec(func(context.Context, *pgxpool.Pool) error { return nil })
 	started, stopped := make(chan struct{}), make(chan struct{})
-	spec.Workers = func(pool *pgxpool.Pool, _ *slog.Logger) ([]service.Worker, error) {
+	spec.Workers = func(pool *pgxpool.Pool, _ *slog.Logger, _ prometheus.Registerer) ([]service.Worker, error) {
 		return []service.Worker{func(ctx context.Context) {
 			// The pool is still usable while the worker runs.
 			if err := pool.Ping(ctx); err != nil {
@@ -207,7 +208,7 @@ func TestWorkersRunNextToTheServerAndAreAwaited(t *testing.T) {
 func TestWorkersFailureStopsTheStart(t *testing.T) {
 	boom := errors.New("bad worker")
 	spec := newSpec(func(context.Context, *pgxpool.Pool) error { return nil })
-	spec.Workers = func(*pgxpool.Pool, *slog.Logger) ([]service.Worker, error) { return nil, boom }
+	spec.Workers = func(*pgxpool.Pool, *slog.Logger, prometheus.Registerer) ([]service.Worker, error) { return nil, boom }
 	err := service.Run(context.Background(), environment(map[string]string{
 		"DATABASE_URL": pgtest.Schema(t), "HTTP_ADDR": freeAddr(t), "LOG_LEVEL": "error",
 	}), spec)
