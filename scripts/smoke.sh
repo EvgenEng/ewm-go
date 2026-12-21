@@ -90,6 +90,24 @@ curl -fsS -X PATCH "$main/users/1/events/1/requests" -H 'Content-Type: applicati
 curl -fsS "$main/events/1" | grep -q '"confirmedRequests":1'
 expect 200 status -X PATCH "$main/users/$guest_id/requests/1/cancel"
 
+echo "== observability"
+# The output is kept in a variable: grep -q may quit before curl has written
+# a large body, which would fail the pipeline.
+for url in "$stats" "$main"; do
+  expect 200 status "$url/readyz"
+  metrics=$(curl -fsS "$url/metrics")
+  grep -q '^ewm_http_requests_total' <<<"$metrics"
+  grep -q '^ewm_db_pool_max_connections' <<<"$metrics"
+done
+metrics=$(curl -fsS "$main/metrics")
+grep -q 'route="GET /events/{id}"' <<<"$metrics"
+grep -q '^ewm_views_sync_runs_total{result="ok"}' <<<"$metrics"
+# an id sent by the caller comes back, and a missing one is made up
+headers=$(curl -fsS -D - -o /dev/null -H 'X-Request-Id: smoke-1' "$main/events/1")
+grep -qi '^x-request-id: smoke-1' <<<"$headers"
+headers=$(curl -fsS -D - -o /dev/null "$main/healthz")
+grep -qi '^x-request-id: [0-9a-f]\{16\}' <<<"$headers"
+
 echo "== comments"
 expect 201 status -X POST "$main/users/$guest_id/events/1/comments" -H 'Content-Type: application/json' -d '{"message":"Отличный концерт!"}'
 expect 400 status -X POST "$main/users/$guest_id/events/1/comments" -H 'Content-Type: application/json' -d '{"message":"да"}'

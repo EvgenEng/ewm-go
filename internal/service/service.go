@@ -12,9 +12,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/EvgenEng/ewm-go/internal/config"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
+	"github.com/EvgenEng/ewm-go/internal/metrics"
 	"github.com/EvgenEng/ewm-go/internal/pgdb"
 	"github.com/EvgenEng/ewm-go/internal/version"
 )
@@ -32,7 +36,8 @@ type Spec struct {
 	Handler func(pool *pgxpool.Pool, log *slog.Logger) (http.Handler, error)
 	// Workers builds background jobs that run next to the HTTP server. Each
 	// job must return soon after its context is canceled. It may be nil.
-	Workers func(pool *pgxpool.Pool, log *slog.Logger) ([]Worker, error)
+	// reg is where a job registers its metrics.
+	Workers func(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer) ([]Worker, error)
 }
 
 // Worker is a background job: it runs until ctx is canceled.
@@ -65,9 +70,24 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 	if err != nil {
 		return err
 	}
+	ready := NewReadiness(pool)
+	reg := prometheus.NewRegistry()
+	httpMetrics := metrics.NewHTTP(reg)
+	reg.MustRegister(
+		metrics.NewPoolCollector(pool),
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+	)
+	root := http.NewServeMux()
+	root.Handle("GET /readyz", ready)
+	root.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}))
+	root.Handle("/", handler)
+	// The request id is outermost, so that everything inside, access log
+	// included, sees it. The metrics wrap the router, which names the route.
+	handler = httpx.Chain(root, httpx.RequestID(), httpMetrics.Middleware())
 	var workers []Worker
 	if spec.Workers != nil {
-		if workers, err = spec.Workers(pool, log); err != nil {
+		if workers, err = spec.Workers(pool, log, reg); err != nil {
 			return err
 		}
 	}
@@ -92,7 +112,9 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 	for _, w := range workers {
 		wg.Go(func() { w(workCtx) })
 	}
-	err = httpx.Serve(ctx, srv, ln, cfg.ShutdownTimeout)
+	serveCtx, release := ready.stopAfter(ctx, cfg.ShutdownDelay)
+	defer release()
+	err = httpx.Serve(serveCtx, srv, ln, cfg.ShutdownTimeout)
 	stopWorkers()
 	wg.Wait()
 	return err

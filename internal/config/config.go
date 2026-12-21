@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
 
 // Config holds the settings every service understands.
@@ -18,6 +20,9 @@ type Config struct {
 	LogLevel        slog.Level
 	JSONLogs        bool
 	ShutdownTimeout time.Duration
+	// ShutdownDelay is how long the service keeps serving after /readyz has
+	// started to fail, so that a load balancer can take it out of rotation.
+	ShutdownDelay time.Duration
 }
 
 // Load reads the configuration through getenv. defaultAddr is the listen
@@ -51,16 +56,24 @@ func Load(getenv func(string) string, defaultAddr string) (Config, error) {
 		}
 		cfg.ShutdownTimeout = d
 	}
+	if raw := getenv("SHUTDOWN_DELAY"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d < 0 {
+			return Config{}, fmt.Errorf("SHUTDOWN_DELAY: %q is not a duration of zero or more", raw)
+		}
+		cfg.ShutdownDelay = d
+	}
 	return cfg, nil
 }
 
 // Logger builds the logger described by the configuration.
 func (c Config) Logger() *slog.Logger {
 	opts := &slog.HandlerOptions{Level: c.LogLevel}
+	var h slog.Handler = slog.NewTextHandler(os.Stderr, opts)
 	if c.JSONLogs {
-		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
+		h = slog.NewJSONHandler(os.Stderr, opts)
 	}
-	return slog.New(slog.NewTextHandler(os.Stderr, opts))
+	return slog.New(httpx.LogRequestID(h))
 }
 
 func valueOr(v, fallback string) string {

@@ -78,6 +78,7 @@ func (c *Client) RecordHit(ctx context.Context, uri, ip string) error {
 		return fmt.Errorf("build hit request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	passRequestID(req)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -108,6 +109,7 @@ func (c *Client) Views(ctx context.Context, ids []int64) (map[int64]int64, error
 	if err != nil {
 		return nil, fmt.Errorf("build stats request: %w", err)
 	}
+	passRequestID(req)
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -134,6 +136,14 @@ func (c *Client) Views(ctx context.Context, ids []int64) (map[int64]int64, error
 		views[id] += row.Hits // the same event under several apps adds up
 	}
 	return views, nil
+}
+
+// passRequestID hands the id of the request being served on to stats-service,
+// so that both services log the same id for one user request.
+func passRequestID(req *http.Request) {
+	if id := httpx.RequestIDFrom(req.Context()); id != "" {
+		req.Header.Set(httpx.RequestIDHeader, id)
+	}
 }
 
 // EventURI is the public address of an event, as it appears in statistics.

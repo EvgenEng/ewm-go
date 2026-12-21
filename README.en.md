@@ -55,8 +55,23 @@ Invoke-RestMethod -Method Post -Uri http://localhost:8080/admin/users `
 ```
 
 Configuration is by environment variables: `DATABASE_URL` (required), `HTTP_ADDR`, `LOG_LEVEL`, `LOG_FORMAT`,
-`SHUTDOWN_TIMEOUT`, and for main-service `STATS_SERVICE_URL` (empty: views are not counted) and
+`SHUTDOWN_TIMEOUT`, `SHUTDOWN_DELAY`, and for main-service `STATS_SERVICE_URL` (empty: views are not counted) and
 `VIEWS_SYNC_INTERVAL`.
+
+## Observability
+
+Both services serve `GET /healthz` (database reachable), `GET /readyz` (database reachable and not shutting
+down: it turns `503` as soon as shutdown begins, and `SHUTDOWN_DELAY` keeps the server up for that long so a load
+balancer can notice) and `GET /metrics` (Prometheus).
+
+- **Request id.** Every response has an `X-Request-Id` header: the caller's own if it is a short plain token,
+  otherwise a random one. It is in every access-log line as `request_id`, and main-service passes it on to
+  stats-service, so one user request can be found by one id in both logs.
+- **Metrics:** `ewm_http_requests_total`, `ewm_http_request_duration_seconds`, `ewm_http_requests_in_flight`
+  (labeled by route pattern, not by path, with unknown routes folded into `unmatched`), `ewm_db_pool_*` from the
+  connection pool, `ewm_views_sync_*` for the background job (alert on
+  `time() - ewm_views_sync_last_success_timestamp_seconds`), plus the standard `go_*` and `process_*`.
+  `/metrics` shares the API port and has no access control: restrict it at the reverse proxy.
 
 ## Development
 

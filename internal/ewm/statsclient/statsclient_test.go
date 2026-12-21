@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/statsclient"
+	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
 
 var fixedNow = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
@@ -111,5 +112,32 @@ func TestViewsEdgeCases(t *testing.T) {
 	bad := newClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) })
 	if _, err := bad.Views(context.Background(), []int64{1}); err == nil {
 		t.Error("status 400 accepted")
+	}
+}
+
+func TestRequestIDIsPassedOn(t *testing.T) {
+	var seen []string
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.Header.Get(httpx.RequestIDHeader))
+		if r.URL.Path == "/hit" {
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		_, _ = w.Write([]byte("[]"))
+	})
+
+	ctx := httpx.WithRequestID(context.Background(), "trace-7")
+	if err := c.RecordHit(ctx, "/events/1", "10.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Views(ctx, []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+	// Work that belongs to no request, such as the background sync, sends none.
+	if _, err := c.Views(context.Background(), []int64{1}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"trace-7", "trace-7", ""}; !reflect.DeepEqual(seen, want) {
+		t.Errorf("ids seen by stats-service = %q, want %q", seen, want)
 	}
 }
