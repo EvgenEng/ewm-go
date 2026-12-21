@@ -85,6 +85,8 @@ type fixture struct {
 	compilations *fakeCompilations
 	comments     *fakeComments
 	statsURL     string
+	// syncViews copies the views from stats-service, as the background job does.
+	syncViews func(t *testing.T)
 }
 
 func newFixture(t *testing.T, db api.Pinger) *fixture {

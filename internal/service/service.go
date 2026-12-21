@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,7 +30,13 @@ type Spec struct {
 	// Handler builds the HTTP handler on top of the database pool. An error
 	// stops the start, so a wrong setting is noticed at once.
 	Handler func(pool *pgxpool.Pool, log *slog.Logger) (http.Handler, error)
+	// Workers builds background jobs that run next to the HTTP server. Each
+	// job must return soon after its context is canceled. It may be nil.
+	Workers func(pool *pgxpool.Pool, log *slog.Logger) ([]Worker, error)
 }
+
+// Worker is a background job: it runs until ctx is canceled.
+type Worker func(ctx context.Context)
 
 // dbWait is how long a starting service waits for its database.
 const dbWait = 30 * time.Second
@@ -58,6 +65,12 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 	if err != nil {
 		return err
 	}
+	var workers []Worker
+	if spec.Workers != nil {
+		if workers, err = spec.Workers(pool, log); err != nil {
+			return err
+		}
+	}
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -72,5 +85,15 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 	}
 	log.Info(spec.Name+" started", "addr", ln.Addr().String(), "version", version.Version)
 
-	return httpx.Serve(ctx, srv, ln, cfg.ShutdownTimeout)
+	// The workers stop when the server does, and are awaited before the
+	// database pool is closed under them.
+	workCtx, stopWorkers := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	for _, w := range workers {
+		wg.Go(func() { w(workCtx) })
+	}
+	err = httpx.Serve(ctx, srv, ln, cfg.ShutdownTimeout)
+	stopWorkers()
+	wg.Wait()
+	return err
 }

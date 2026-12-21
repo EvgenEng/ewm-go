@@ -632,7 +632,7 @@ func TestEventSearchPublic(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := f.events.SearchPublic(ctx, tt.filter, nil)
+			got, err := f.events.SearchPublic(ctx, tt.filter, event.ByEventDate, paging.Page{Size: 100})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -642,9 +642,93 @@ func TestEventSearchPublic(t *testing.T) {
 		})
 	}
 
-	page, err := f.events.SearchPublic(ctx, event.PublicFilter{}, &paging.Page{From: 1, Size: 2})
+	page, err := f.events.SearchPublic(ctx, event.PublicFilter{}, event.ByEventDate, paging.Page{From: 1, Size: 2})
 	if err != nil || !slices.Equal(titles(page), []string{"два", "три"}) {
 		t.Errorf("page = %v, %v", titles(page), err)
+	}
+}
+
+func TestEventViews(t *testing.T) {
+	ctx := context.Background()
+	f := newEventFixture(t)
+
+	add := func(title string, day int, state event.State) int64 {
+		e := f.newEvent(title, eventDate.AddDate(0, 0, day))
+		e.State = state
+		if state == event.Published {
+			e.PublishedOn = eventDate.Add(-24 * time.Hour)
+		}
+		saved, err := f.events.Add(ctx, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if saved.Views != 0 {
+			t.Errorf("a new event has %d views", saved.Views)
+		}
+		return saved.ID
+	}
+	a, b, c, d := add("А", 0, event.Published), add("Б", 1, event.Published), add("В", 2, event.Published), add("Г", 3, event.Published)
+	draft := add("Черновик", 4, event.Pending)
+
+	ids, err := f.events.PublishedIDs(ctx, 0, 100)
+	if err != nil || !slices.Equal(ids, []int64{a, b, c, d}) {
+		t.Fatalf("PublishedIDs = %v, %v", ids, err)
+	}
+	if ids, _ := f.events.PublishedIDs(ctx, a, 2); !slices.Equal(ids, []int64{b, c}) {
+		t.Errorf("after a, two = %v", ids)
+	}
+	if ids, _ := f.events.PublishedIDs(ctx, d, 2); len(ids) != 0 {
+		t.Errorf("after the last = %v", ids)
+	}
+
+	// Only changed events are written.
+	n, err := f.events.SetViews(ctx, map[int64]int64{a: 5, b: 50, c: 5, d: 0, draft: 7, 9999: 1})
+	if err != nil || n != 4 {
+		t.Errorf("SetViews = %d, %v, want 4 changes (a, b, c and the draft)", n, err)
+	}
+	if n, err := f.events.SetViews(ctx, map[int64]int64{a: 5, b: 50}); err != nil || n != 0 {
+		t.Errorf("the same views again changed %d events, %v", n, err)
+	}
+	if n, err := f.events.SetViews(ctx, nil); err != nil || n != 0 {
+		t.Errorf("no views: %d, %v", n, err)
+	}
+	if got, err := f.events.Get(ctx, b); err != nil || got.Views != 50 {
+		t.Errorf("Get = %+v, %v", got, err)
+	}
+
+	titles := func(events []event.Event) []string {
+		var out []string
+		for _, e := range events {
+			out = append(out, e.Title)
+		}
+		return out
+	}
+	// The most viewed first; the date breaks ties; the draft is not public.
+	byViews, err := f.events.SearchPublic(ctx, event.PublicFilter{}, event.ByViews, paging.Page{Size: 10})
+	if err != nil || !slices.Equal(titles(byViews), []string{"Б", "А", "В", "Г"}) {
+		t.Errorf("by views = %v, %v", titles(byViews), err)
+	}
+	if byViews[0].Views != 50 || byViews[3].Views != 0 {
+		t.Errorf("views = %d..%d", byViews[0].Views, byViews[3].Views)
+	}
+	page, _ := f.events.SearchPublic(ctx, event.PublicFilter{}, event.ByViews, paging.Page{From: 1, Size: 2})
+	if !slices.Equal(titles(page), []string{"А", "В"}) {
+		t.Errorf("page by views = %v", titles(page))
+	}
+	// The order combines with filters, and the window is taken after them.
+	from := eventDate.AddDate(0, 0, 1)
+	filtered, _ := f.events.SearchPublic(ctx, event.PublicFilter{RangeStart: &from}, event.ByViews, paging.Page{Size: 10})
+	if !slices.Equal(titles(filtered), []string{"Б", "В", "Г"}) {
+		t.Errorf("filtered by views = %v", titles(filtered))
+	}
+	byDate, _ := f.events.SearchPublic(ctx, event.PublicFilter{}, event.ByEventDate, paging.Page{Size: 10})
+	if !slices.Equal(titles(byDate), []string{"А", "Б", "В", "Г"}) {
+		t.Errorf("by date = %v", titles(byDate))
+	}
+
+	// A negative count cannot be stored.
+	if _, err := f.events.SetViews(ctx, map[int64]int64{a: -1}); err == nil {
+		t.Error("negative views accepted")
 	}
 }
 
@@ -818,7 +902,7 @@ func TestRequestDecideAndEventCounters(t *testing.T) {
 	page := paging.Page{Size: 10}
 	available := func() int {
 		t.Helper()
-		events, err := f.events.SearchPublic(ctx, event.PublicFilter{OnlyAvailable: true}, &page)
+		events, err := f.events.SearchPublic(ctx, event.PublicFilter{OnlyAvailable: true}, event.ByEventDate, page)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -845,7 +929,7 @@ func TestRequestDecideAndEventCounters(t *testing.T) {
 	if n := available(); n != 0 {
 		t.Errorf("a full event is still listed as available")
 	}
-	all, _ := f.events.SearchPublic(ctx, event.PublicFilter{}, &page)
+	all, _ := f.events.SearchPublic(ctx, event.PublicFilter{}, event.ByEventDate, page)
 	if len(all) != 1 || all[0].ConfirmedRequests != 2 {
 		t.Errorf("search = %+v", all)
 	}

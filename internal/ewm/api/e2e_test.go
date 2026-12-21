@@ -41,19 +41,26 @@ func newE2E(t *testing.T) *fixture {
 	}
 
 	pool := pgtest.New(t, postgres.Migrate)
-	events := event.NewService(postgres.NewEventStore(pool), event.WithStats(statsClient))
+	eventStore := postgres.NewEventStore(pool)
+	events := event.NewService(eventStore, event.WithStats(statsClient))
+	viewSync := event.NewViewSync(eventStore, statsClient, log)
 	handler := api.New(
 		user.NewService(postgres.NewUserStore(pool)),
 		category.NewService(postgres.NewCategoryStore(pool)),
 		events,
 		request.NewService(postgres.NewRequestStore(pool)),
-		compilation.NewService(postgres.NewCompilationStore(pool), events),
+		compilation.NewService(postgres.NewCompilationStore(pool)),
 		comment.NewService(postgres.NewCommentStore(pool)),
 		pool, slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return &fixture{srv: srv, statsURL: statsSrv.URL}
+	return &fixture{srv: srv, statsURL: statsSrv.URL, syncViews: func(t *testing.T) {
+		t.Helper()
+		if _, err := viewSync.Sync(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}}
 }
 
 func (f *fixture) expect(t *testing.T, want int, method, path, body string) map[string]any {
@@ -342,15 +349,38 @@ func TestEndToEndPublicEvents(t *testing.T) {
 	resp.Body.Close()
 	f.expect(t, http.StatusOK, http.MethodGet, fmt.Sprintf("/events/%d", expo), "") // 2 different visitors
 
-	// Both hits above and the visits of the list requests are in the statistics.
+	// A visit that reaches the statistics without passing through the main
+	// service is not known to lists until the next sync.
+	postHit := func(id int64, ip string) {
+		resp, err := http.Post(f.statsURL+"/hit", "application/json", strings.NewReader(
+			fmt.Sprintf(`{"app":"ewm-main-service","uri":"/events/%d","ip":%q,"timestamp":%q}`,
+				id, ip, time.Now().UTC().Format("2006-01-02 15:04:05"))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+	postHit(rock, "192.168.7.7")
+
+	// The pages that were opened wrote the views they saw; lists read them
+	// from our own table.
 	byViews := list("?sort=VIEWS")
-	if got := idsOf(byViews); !slices.Equal(got[:2], []int64{expo, jazz}) {
+	if got := idsOf(byViews); !slices.Equal(got, []int64{expo, jazz, rock, past}) {
+		t.Errorf("by views before the sync = %v", got)
+	}
+	if byViews[0]["views"] != float64(2) || byViews[1]["views"] != float64(1) || byViews[2]["views"] != float64(0) {
+		t.Errorf("views before the sync = %v", byViews)
+	}
+
+	f.syncViews(t)
+	byViews = list("?sort=VIEWS")
+	if got := idsOf(byViews); !slices.Equal(got, []int64{expo, rock, jazz, past}) { // equal views: the earlier date first
 		t.Errorf("by views = %v", got)
 	}
 	if byViews[0]["views"] != float64(2) || byViews[1]["views"] != float64(1) || byViews[3]["views"] != float64(0) {
 		t.Errorf("views = %v", byViews)
 	}
-	if got := idsOf(list("?sort=VIEWS&from=1&size=2")); !slices.Equal(got, []int64{jazz, rock}) {
+	if got := idsOf(list("?sort=VIEWS&from=1&size=2")); !slices.Equal(got, []int64{rock, jazz}) {
 		t.Errorf("second page by views = %v", got)
 	}
 	f.expect(t, http.StatusBadRequest, http.MethodGet, "/events?sort=POPULAR", "")
@@ -506,7 +536,7 @@ func TestEndToEndCompilations(t *testing.T) {
 	sooner := newEvent("Раньше", "2031-05-01 18:00:00", true)
 	draft := newEvent("Черновик", "2031-07-01 18:00:00", false)
 
-	// Views come from the statistics: one visit of the later event.
+	// Opening the event reads its views from the statistics and keeps them in the table.
 	f.expect(t, http.StatusOK, http.MethodGet, fmt.Sprintf("/events/%d", later), "")
 
 	created := f.expect(t, http.StatusCreated, http.MethodPost, "/admin/compilations",

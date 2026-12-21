@@ -43,7 +43,8 @@ const (
 	e.lat, e.lon, e.event_date, e.created_on, e.published_on,
 	e.paid, e.participant_limit, e.request_moderation, e.state,
 	(SELECT count(*) FROM requests c WHERE c.event_id = e.id AND c.status = 'CONFIRMED'),
-	(SELECT count(*) FROM comments k WHERE k.event_id = e.id)`
+	(SELECT count(*) FROM comments k WHERE k.event_id = e.id),
+	e.views`
 
 	eventJoins = `
 	JOIN categories c ON c.id = e.category_id
@@ -64,7 +65,7 @@ func scanEvent(row pgx.Row, lead ...any) (event.Event, error) {
 		&e.ID, &e.Title, &e.Annotation, &e.Description,
 		&e.Category.ID, &e.Category.Name, &e.Initiator.ID, &e.Initiator.Name,
 		&e.Location.Lat, &e.Location.Lon, &e.EventDate, &e.CreatedOn, &published,
-		&e.Paid, &e.ParticipantLimit, &e.RequestModeration, &state, &e.ConfirmedRequests, &e.CommentsCount,
+		&e.Paid, &e.ParticipantLimit, &e.RequestModeration, &state, &e.ConfirmedRequests, &e.CommentsCount, &e.Views,
 	)...)
 	if err != nil {
 		return event.Event{}, err
@@ -233,30 +234,69 @@ WHERE e.state = 'PUBLISHED'
   AND ($5::timestamptz IS NULL OR e.event_date <= $5)
   AND (NOT $8::boolean OR e.participant_limit = 0 OR e.participant_limit > (
         SELECT count(*) FROM requests c WHERE c.event_id = e.id AND c.status = 'CONFIRMED'))
-ORDER BY e.event_date, e.id
-LIMIT $6 OFFSET $7`
+`
 
-// SearchPublic returns the published events that match f, soonest first.
+// The two orders are fixed fragments, never built from input.
+const (
+	orderByDate  = `ORDER BY e.event_date, e.id LIMIT $6 OFFSET $7`
+	orderByViews = `ORDER BY e.views DESC, e.event_date, e.id LIMIT $6 OFFSET $7`
+)
+
+// SearchPublic returns a window of the published events that match f: soonest
+// first, or the most viewed first.
 //
 // With f.OnlyAvailable, events whose places are all taken are left out.
-func (s *EventStore) SearchPublic(ctx context.Context, f event.PublicFilter, page *paging.Page) ([]event.Event, error) {
+func (s *EventStore) SearchPublic(ctx context.Context, f event.PublicFilter, sortBy event.Sort, page paging.Page) ([]event.Event, error) {
 	var pattern *string
 	if f.Text != "" {
 		p := likePattern(f.Text)
 		pattern = &p
 	}
-	// LIMIT NULL and OFFSET 0 mean "everything".
-	var limit *int
-	offset := 0
-	if page != nil {
-		limit, offset = &page.Size, page.From
+	query := searchPublicEvents + orderByDate
+	if sortBy == event.ByViews {
+		query = searchPublicEvents + orderByViews
 	}
-	rows, err := s.pool.Query(ctx, searchPublicEvents,
-		pattern, idList(f.Categories), f.Paid, f.RangeStart, f.RangeEnd, limit, offset, f.OnlyAvailable)
+	rows, err := s.pool.Query(ctx, query,
+		pattern, idList(f.Categories), f.Paid, f.RangeStart, f.RangeEnd, page.Size, page.From, f.OnlyAvailable)
 	if err != nil {
 		return nil, fmt.Errorf("query events: %w", err)
 	}
 	return collectEvents(rows)
+}
+
+const setViews = `
+UPDATE events e SET views = v.views
+FROM unnest($1::bigint[], $2::bigint[]) AS v(id, views)
+WHERE e.id = v.id AND e.views <> v.views`
+
+// SetViews stores the views of the given events. Events that already hold the
+// given number are not written again.
+func (s *EventStore) SetViews(ctx context.Context, views map[int64]int64) (int64, error) {
+	ids := make([]int64, 0, len(views))
+	counts := make([]int64, 0, len(views))
+	for id, n := range views {
+		ids = append(ids, id)
+		counts = append(counts, n)
+	}
+	tag, err := s.pool.Exec(ctx, setViews, ids, counts)
+	if err != nil {
+		return 0, fmt.Errorf("update views: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// PublishedIDs returns up to limit IDs of published events after afterID.
+func (s *EventStore) PublishedIDs(ctx context.Context, afterID int64, limit int) ([]int64, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id FROM events WHERE state = 'PUBLISHED' AND id > $1 ORDER BY id LIMIT $2`, afterID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("query published ids: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("read published ids: %w", err)
+	}
+	return ids, nil
 }
 
 // likePattern turns text into a LIKE pattern that matches it anywhere.

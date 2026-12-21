@@ -55,7 +55,8 @@ Invoke-RestMethod -Method Post -Uri http://localhost:8080/admin/users `
 ```
 
 Configuration is by environment variables: `DATABASE_URL` (required), `HTTP_ADDR`, `LOG_LEVEL`, `LOG_FORMAT`,
-`SHUTDOWN_TIMEOUT`, and `STATS_SERVICE_URL` for main-service (empty: views are not counted).
+`SHUTDOWN_TIMEOUT`, and for main-service `STATS_SERVICE_URL` (empty: views are not counted) and
+`VIEWS_SYNC_INTERVAL`.
 
 ## Development
 
@@ -77,9 +78,12 @@ go test -race -count=1 ./...
 - **Seat limits.** A request and the initiator's decision run in a transaction that locks the event row first and
   counts confirmed requests in a separate statement afterwards: a count in the same statement as the wait for
   the lock would use a stale snapshot. A concurrency test found exactly this bug.
-- **Views** come from stats-service. Sorting by views needs all matches, so it is done in memory; sorting by date
-  is paged in SQL. One statistics call serves a whole list. If stats-service is down, events are still served
-  with zero views.
+- **Views** are copied from stats-service into `events.views`, so lists are ordered and paged by views in SQL
+  and do not call another service. A single event page reads the exact count from stats-service and stores it at
+  once; a background job refreshes all published events every `VIEWS_SYNC_INTERVAL` (default `1m`), in batches of
+  200. A list can therefore lag by one interval, and if stats-service is down the last known values are served.
+  The sync is linear in the number of published events: fine for thousands, while millions would need the
+  statistics to report which pages changed.
 - **Releases.** A tag `vX.Y.Z` runs the tests, pushes both images to GHCR (`X.Y.Z`, `X.Y`, `latest`) and creates
   a GitHub release with binaries and `SHA256SUMS`. The version is injected with `-ldflags`, so the tag is the
   single source of truth.

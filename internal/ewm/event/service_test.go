@@ -19,6 +19,12 @@ type memStore struct {
 	err    error
 	stored event.Event
 	public []event.Event
+
+	// What the service asked of the store.
+	sortedBy event.Sort
+	page     paging.Page
+	setViews []map[int64]int64
+	setErr   error
 }
 
 func (m *memStore) Add(_ context.Context, e event.Event) (event.Event, error) {
@@ -37,8 +43,14 @@ func (m *memStore) Search(context.Context, event.AdminFilter, paging.Page) ([]ev
 	return []event.Event{m.stored}, m.err
 }
 
-func (m *memStore) SearchPublic(context.Context, event.PublicFilter, *paging.Page) ([]event.Event, error) {
+func (m *memStore) SearchPublic(_ context.Context, _ event.PublicFilter, sortBy event.Sort, page paging.Page) ([]event.Event, error) {
+	m.sortedBy, m.page = sortBy, page
 	return slices.Clone(m.public), m.err
+}
+
+func (m *memStore) SetViews(_ context.Context, views map[int64]int64) (int64, error) {
+	m.setViews = append(m.setViews, views)
+	return int64(len(views)), m.setErr
 }
 
 func (m *memStore) Modify(_ context.Context, _ int64, change func(event.Event) (event.Event, error)) (event.Event, error) {
@@ -138,6 +150,8 @@ type fakeStats struct {
 	hitErr   error
 	views    map[int64]int64
 	viewsErr error
+
+	viewsCalls int
 }
 
 func (f *fakeStats) RecordHit(_ context.Context, uri, ip string) error {
@@ -146,6 +160,7 @@ func (f *fakeStats) RecordHit(_ context.Context, uri, ip string) error {
 }
 
 func (f *fakeStats) Views(context.Context, []int64) (map[int64]int64, error) {
+	f.viewsCalls++
 	return f.views, f.viewsErr
 }
 
@@ -155,46 +170,33 @@ func published(id int64) event.Event {
 	return e
 }
 
-func TestSearchPublicSortsByViews(t *testing.T) {
-	store := &memStore{public: []event.Event{published(1), published(2), published(3), published(4)}}
-	stats := &fakeStats{views: map[int64]int64{1: 5, 2: 50, 3: 5, 4: 20}}
+func TestSearchPublicPassesOrderAndWindowToTheStore(t *testing.T) {
+	store := &memStore{public: []event.Event{published(2), published(1)}}
+	stats := &fakeStats{views: map[int64]int64{1: 5}}
 	svc := event.NewService(store, event.WithStats(stats), event.WithClock(func() time.Time { return now }))
 
-	ids := func(events []event.Event) []int64 {
-		var out []int64
-		for _, e := range events {
-			out = append(out, e.ID)
-		}
-		return out
-	}
 	visit := event.Visit{URI: "/events", IP: "10.0.0.1"}
-	got, err := svc.SearchPublic(context.Background(), event.PublicFilter{}, event.ByViews, paging.Page{From: 0, Size: 3}, visit)
+	got, err := svc.SearchPublic(context.Background(), event.PublicFilter{}, event.ByViews, paging.Page{From: 4, Size: 3}, visit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Equal views keep the order by date that the store gave.
-	if want := []int64{2, 4, 1}; !slices.Equal(ids(got), want) {
-		t.Errorf("ids = %v, want %v", ids(got), want)
+	if store.sortedBy != event.ByViews || store.page != (paging.Page{From: 4, Size: 3}) {
+		t.Errorf("store saw sort %q, page %+v", store.sortedBy, store.page)
 	}
-	if got[0].Views != 50 {
-		t.Errorf("views = %d", got[0].Views)
+	// The order is the store's: the service neither reorders nor asks the
+	// statistics for views.
+	if got[0].ID != 2 || got[1].ID != 1 || stats.viewsCalls != 0 {
+		t.Errorf("got %v, views calls = %d", got, stats.viewsCalls)
 	}
 	if len(stats.hits) != 1 || stats.hits[0] != visit {
 		t.Errorf("hits = %v", stats.hits)
 	}
 
-	got, _ = svc.SearchPublic(context.Background(), event.PublicFilter{}, event.ByViews, paging.Page{From: 3, Size: 3}, visit)
-	if !slices.Equal(ids(got), []int64{3}) {
-		t.Errorf("second page = %v", ids(got))
+	if _, err := svc.SearchPublic(context.Background(), event.PublicFilter{}, event.ByEventDate, paging.Page{Size: 10}, visit); err != nil {
+		t.Fatal(err)
 	}
-	got, _ = svc.SearchPublic(context.Background(), event.PublicFilter{}, event.ByViews, paging.Page{From: 10, Size: 3}, visit)
-	if len(got) != 0 {
-		t.Errorf("page past the end = %v", ids(got))
-	}
-
-	got, _ = svc.SearchPublic(context.Background(), event.PublicFilter{}, event.ByEventDate, paging.Page{Size: 10}, visit)
-	if !slices.Equal(ids(got), []int64{1, 2, 3, 4}) {
-		t.Errorf("by date = %v", ids(got))
+	if store.sortedBy != event.ByEventDate {
+		t.Errorf("sort = %q", store.sortedBy)
 	}
 }
 
@@ -232,7 +234,7 @@ type spyStore struct {
 	seen *event.PublicFilter
 }
 
-func (s *spyStore) SearchPublic(_ context.Context, f event.PublicFilter, _ *paging.Page) ([]event.Event, error) {
+func (s *spyStore) SearchPublic(_ context.Context, f event.PublicFilter, _ event.Sort, _ paging.Page) ([]event.Event, error) {
 	*s.seen = f
 	return nil, nil
 }
@@ -247,12 +249,22 @@ func TestGetPublic(t *testing.T) {
 	if err != nil || e.Views != 9 || len(stats.hits) != 1 {
 		t.Errorf("e = %+v, err = %v, hits = %v", e, err, stats.hits)
 	}
+	// The exact count from the statistics is also written to the stored copy.
+	if len(store.setViews) != 1 || store.setViews[0][1] != 9 {
+		t.Errorf("stored views = %v", store.setViews)
+	}
+	// A stored copy that is already right is not written again.
+	store.stored.Views = 9
+	if _, err := svc.GetPublic(ctx, 1, event.Visit{}); err != nil || len(store.setViews) != 1 {
+		t.Errorf("rewritten: %v, %v", err, store.setViews)
+	}
 
 	// An unpublished event is invisible and its request is not counted.
+	counted := len(stats.hits)
 	store.stored = stored(event.Pending, now.Add(time.Hour))
 	_, err = svc.GetPublic(ctx, 5, event.Visit{URI: "/events/5", IP: "10.0.0.1"})
 	wantKind(t, err, apperr.NotFound)
-	if len(stats.hits) != 1 {
+	if len(stats.hits) != counted {
 		t.Errorf("hits = %v", stats.hits)
 	}
 }
@@ -260,17 +272,28 @@ func TestGetPublic(t *testing.T) {
 func TestPublicPagesSurviveBrokenStatistics(t *testing.T) {
 	ctx := context.Background()
 	stats := &fakeStats{hitErr: errors.New("down"), viewsErr: errors.New("down")}
-	svc := event.NewService(&memStore{stored: published(1), public: []event.Event{published(1)}},
+	stored := published(1)
+	stored.Views = 7
+	store := &memStore{stored: stored, public: []event.Event{stored}}
+	svc := event.NewService(store,
 		event.WithStats(stats), event.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
 		event.WithClock(func() time.Time { return now }))
 
+	// The stored copy of the views is served when the statistics cannot be asked.
 	e, err := svc.GetPublic(ctx, 1, event.Visit{})
-	if err != nil || e.Views != 0 {
-		t.Errorf("GetPublic = %+v, %v", e, err)
+	if err != nil || e.Views != 7 || len(store.setViews) != 0 {
+		t.Errorf("GetPublic = %+v, %v, stored %v", e, err, store.setViews)
 	}
 	list, err := svc.SearchPublic(ctx, event.PublicFilter{}, event.ByViews, paging.Page{Size: 10}, event.Visit{})
-	if err != nil || len(list) != 1 {
+	if err != nil || len(list) != 1 || list[0].Views != 7 {
 		t.Errorf("SearchPublic = %v, %v", list, err)
+	}
+
+	// A failing write of the copy does not fail the page either.
+	stats.viewsErr, stats.views = nil, map[int64]int64{1: 8}
+	store.setErr = errors.New("read-only")
+	if e, err := svc.GetPublic(ctx, 1, event.Visit{}); err != nil || e.Views != 8 {
+		t.Errorf("GetPublic = %+v, %v", e, err)
 	}
 }
 

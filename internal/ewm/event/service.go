@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -85,9 +84,13 @@ type Store interface {
 	ListByInitiator(ctx context.Context, userID int64, page paging.Page) ([]Event, error)
 	// Search returns the events that match the filter, ordered by ID.
 	Search(ctx context.Context, f AdminFilter, page paging.Page) ([]Event, error)
-	// SearchPublic returns the published events that match the filter,
-	// ordered by date and ID. A nil page means all of them.
-	SearchPublic(ctx context.Context, f PublicFilter, page *paging.Page) ([]Event, error)
+	// SearchPublic returns a window of the published events that match the
+	// filter: by date, or by views with the most viewed first; the date and
+	// the ID break ties.
+	SearchPublic(ctx context.Context, f PublicFilter, sortBy Sort, page paging.Page) ([]Event, error)
+	// SetViews stores the number of views of the given events and reports how
+	// many events it has changed.
+	SetViews(ctx context.Context, views map[int64]int64) (int64, error)
 	// Modify reads the event, calls change on it while no one else can change
 	// it, and stores the result. A not-found error is returned if there is no
 	// such event; an error from change is returned as it is.
@@ -223,27 +226,13 @@ func (s *Service) SearchPublic(ctx context.Context, f PublicFilter, sortBy Sort,
 		return nil, apperr.New(apperr.Invalid, "rangeStart: must not be after rangeEnd")
 	}
 
-	var (
-		events []Event
-		err    error
-	)
-	if sortBy == ByViews {
-		// Views live in another service, so the order is known only after
-		// asking it about every candidate.
-		events, err = s.store.SearchPublic(ctx, f, nil)
-	} else {
-		events, err = s.store.SearchPublic(ctx, f, &page)
-	}
+	events, err := s.store.SearchPublic(ctx, f, sortBy, page)
 	if err != nil {
 		return nil, fmt.Errorf("search public events: %w", err)
 	}
-
+	// The views are already in the events: they are kept in our own database
+	// and refreshed in the background, so a list costs no call to the statistics.
 	s.record(ctx, visit)
-	s.FillViews(ctx, events)
-	if sortBy == ByViews {
-		sort.SliceStable(events, func(i, j int) bool { return events[i].Views > events[j].Views })
-		events = window(events, page)
-	}
 	return events, nil
 }
 
@@ -259,9 +248,8 @@ func (s *Service) GetPublic(ctx context.Context, id int64, visit Visit) (Event, 
 	}
 
 	s.record(ctx, visit)
-	events := []Event{e}
-	s.FillViews(ctx, events)
-	return events[0], nil
+	s.refreshViews(ctx, &e)
+	return e, nil
 }
 
 // record counts a visit. The statistics are secondary: if they are down, the
@@ -275,31 +263,22 @@ func (s *Service) record(ctx context.Context, v Visit) {
 	}
 }
 
-// FillViews sets the number of views of each event; if the statistics are
-// unavailable the views stay zero.
-func (s *Service) FillViews(ctx context.Context, events []Event) {
-	if s.stats == nil || len(events) == 0 {
+// refreshViews reads the views of one event from the statistics, where they are
+// exact, and keeps the stored copy up to date, so that lists catch up without
+// waiting for the next sync. If the statistics are down, the stored value stays.
+func (s *Service) refreshViews(ctx context.Context, e *Event) {
+	if s.stats == nil {
 		return
 	}
-	ids := make([]int64, len(events))
-	for i, e := range events {
-		ids[i] = e.ID
-	}
-	views, err := s.stats.Views(ctx, ids)
+	views, err := s.stats.Views(ctx, []int64{e.ID})
 	if err != nil {
-		s.log.WarnContext(ctx, "read views", "err", err)
+		s.log.WarnContext(ctx, "read views", "event", e.ID, "err", err)
 		return
 	}
-	for i := range events {
-		events[i].Views = views[events[i].ID]
+	if v := views[e.ID]; v != e.Views {
+		e.Views = v
+		if _, err := s.store.SetViews(ctx, map[int64]int64{e.ID: v}); err != nil {
+			s.log.WarnContext(ctx, "store views", "event", e.ID, "err", err)
+		}
 	}
-}
-
-// window returns the part of events that page asks for.
-func window(events []Event, page paging.Page) []Event {
-	if page.From >= len(events) {
-		return nil
-	}
-	end := min(page.From+page.Size, len(events))
-	return events[page.From:end]
 }

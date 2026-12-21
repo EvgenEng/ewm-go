@@ -134,10 +134,12 @@ type Event struct {
 	State             State
 
 	// ConfirmedRequests is the number of requests that have a place; the store
-	// counts it. Views come from the statistics and are filled in by the
-	// service.
+	// counts it.
 	ConfirmedRequests int64
-	Views             int64
+	// Views is the number of different visitors of the event's page. It is a
+	// copy of what stats-service knows, refreshed by ViewSync, so it can lag
+	// behind by a sync interval.
+	Views int64
 	// CommentsCount is the number of comments under the event; the store
 	// counts it.
 	CommentsCount int64

@@ -48,15 +48,6 @@ func events(ids ...int64) []event.Event {
 	return out
 }
 
-type fakeViewer struct{ calls int }
-
-func (v *fakeViewer) FillViews(_ context.Context, es []event.Event) {
-	v.calls++
-	for i := range es {
-		es[i].Views = es[i].ID * 10
-	}
-}
-
 func wantKind(t *testing.T, err error, want apperr.Kind) {
 	t.Helper()
 	kind, ok := apperr.KindOf(err)
@@ -67,7 +58,7 @@ func wantKind(t *testing.T, err error, want apperr.Kind) {
 
 func TestCreateNormalizesInput(t *testing.T) {
 	store := &fakeStore{}
-	svc := compilation.NewService(store, nil)
+	svc := compilation.NewService(store)
 
 	c, err := svc.Create(context.Background(), compilation.NewInput{Title: "  Летние концерты ", Pinned: true, EventIDs: []int64{3, 1, 3, 2}})
 	if err != nil {
@@ -82,7 +73,7 @@ func TestCreateNormalizesInput(t *testing.T) {
 }
 
 func TestCreateValidation(t *testing.T) {
-	svc := compilation.NewService(&fakeStore{}, nil)
+	svc := compilation.NewService(&fakeStore{})
 	for name, in := range map[string]compilation.NewInput{
 		"empty title":  {Title: ""},
 		"blank title":  {Title: "   "},
@@ -101,7 +92,7 @@ func TestCreateValidation(t *testing.T) {
 
 func TestUpdate(t *testing.T) {
 	store := &fakeStore{}
-	svc := compilation.NewService(store, nil)
+	svc := compilation.NewService(store)
 	title, pinned, ids := "  Новая ", true, []int64{5, 4, 5}
 
 	if _, err := svc.Update(context.Background(), 7, compilation.Patch{Title: &title, Pinned: &pinned, EventIDs: &ids}); err != nil {
@@ -131,33 +122,25 @@ func TestUpdate(t *testing.T) {
 	wantKind(t, err, apperr.Invalid)
 }
 
-func TestViewsAreFilledForAllEventsAtOnce(t *testing.T) {
-	viewer := &fakeViewer{}
+func TestEventsKeepTheViewsTheyWereStoredWith(t *testing.T) {
+	withViews := func(id, views int64) event.Event { return event.Event{ID: id, Views: views} }
 	store := &fakeStore{list: []compilation.Compilation{
-		{ID: 1, Events: events(1, 2)}, {ID: 2}, {ID: 3, Events: events(3)},
+		{ID: 1, Events: []event.Event{withViews(1, 10), withViews(2, 20)}}, {ID: 2},
 	}}
-	svc := compilation.NewService(store, viewer)
+	svc := compilation.NewService(store)
 
 	list, err := svc.List(context.Background(), nil, paging.Page{Size: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if viewer.calls != 1 {
-		t.Errorf("viewer called %d times, want once", viewer.calls)
-	}
-	if list[0].Events[1].Views != 20 || list[2].Events[0].Views != 30 || len(list[1].Events) != 0 {
+	if list[0].Events[1].Views != 20 || len(list[1].Events) != 0 {
 		t.Errorf("list = %+v", list)
-	}
-
-	c, err := svc.Get(context.Background(), 9)
-	if err != nil || c.Events[1].Views != 20 {
-		t.Errorf("Get = %+v, %v", c, err)
 	}
 }
 
 func TestStoreErrorsAreWrapped(t *testing.T) {
 	boom := errors.New("db down")
-	svc := compilation.NewService(&fakeStore{err: boom}, nil)
+	svc := compilation.NewService(&fakeStore{err: boom})
 	ctx := context.Background()
 	title := "Тема"
 

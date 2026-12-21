@@ -153,3 +153,61 @@ func TestRunStartupFailures(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkersRunNextToTheServerAndAreAwaited(t *testing.T) {
+	addr := freeAddr(t)
+	spec := newSpec(func(context.Context, *pgxpool.Pool) error { return nil })
+	started, stopped := make(chan struct{}), make(chan struct{})
+	spec.Workers = func(pool *pgxpool.Pool, _ *slog.Logger) ([]service.Worker, error) {
+		return []service.Worker{func(ctx context.Context) {
+			// The pool is still usable while the worker runs.
+			if err := pool.Ping(ctx); err != nil {
+				t.Errorf("worker ping: %v", err)
+			}
+			close(started)
+			<-ctx.Done()
+			time.Sleep(50 * time.Millisecond) // a slow shutdown must still be awaited
+			close(stopped)
+		}}, nil
+	}
+
+	dbURL := pgtest.Schema(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- service.Run(ctx, environment(map[string]string{"DATABASE_URL": dbURL, "HTTP_ADDR": addr, "LOG_LEVEL": "error"}), spec)
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the worker did not start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Run = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return")
+	}
+	select {
+	case <-stopped:
+	default:
+		t.Error("Run returned before the worker finished")
+	}
+}
+
+func TestWorkersFailureStopsTheStart(t *testing.T) {
+	boom := errors.New("bad worker")
+	spec := newSpec(func(context.Context, *pgxpool.Pool) error { return nil })
+	spec.Workers = func(*pgxpool.Pool, *slog.Logger) ([]service.Worker, error) { return nil, boom }
+	err := service.Run(context.Background(), environment(map[string]string{
+		"DATABASE_URL": pgtest.Schema(t), "HTTP_ADDR": freeAddr(t), "LOG_LEVEL": "error",
+	}), spec)
+	if !errors.Is(err, boom) {
+		t.Errorf("err = %v, want the worker error", err)
+	}
+}

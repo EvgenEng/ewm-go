@@ -67,7 +67,10 @@ curl -fsS "$main/admin/events?states=PUBLISHED" | grep -q '"state":"PUBLISHED"'
 echo "== public events and views"
 expect 200 status "$main/events"
 curl -fsS "$main/events/1" | grep -q '"views":1'
-curl -fsS "$main/events?text=%D0%BA%D0%BE%D0%BD%D1%86%D0%B5%D1%80%D1%82&sort=VIEWS" | grep -q 'Концерт в парке'
+# the list reads views from the main service's own table, which the page above has just filled
+listed=$(curl -fsS "$main/events?text=%D0%BA%D0%BE%D0%BD%D1%86%D0%B5%D1%80%D1%82&sort=VIEWS")
+echo "$listed" | grep -q 'Концерт в парке'
+echo "$listed" | grep -q '"views":1'
 expect 400 status "$main/events?sort=POPULAR"
 # a visit of the public page is in the statistics of the other service
 curl -fsS -G "$stats/stats" --data-urlencode 'start=2000-01-01 00:00:00' --data-urlencode 'end=2100-01-01 00:00:00' \

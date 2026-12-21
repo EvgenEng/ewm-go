@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -40,32 +41,77 @@ func realMain() int {
 	return 0
 }
 
+// defaultSyncInterval is how often views are copied from the statistics.
+const defaultSyncInterval = time.Minute
+
 func newSpec(getenv func(string) string) service.Spec {
 	return service.Spec{
 		Name:        "main-service",
 		DefaultAddr: ":8080",
 		Migrate:     postgres.Migrate,
 		Handler: func(pool *pgxpool.Pool, log *slog.Logger) (http.Handler, error) {
+			stats, err := newStats(getenv)
+			if err != nil {
+				return nil, err
+			}
 			opts := []event.Option{event.WithLogger(log)}
-			if url := getenv("STATS_SERVICE_URL"); url != "" {
-				stats, err := statsclient.New(url)
-				if err != nil {
-					return nil, fmt.Errorf("STATS_SERVICE_URL: %w", err)
-				}
+			if stats != nil {
 				opts = append(opts, event.WithStats(stats))
 			} else {
 				log.Warn("STATS_SERVICE_URL is not set: visits are not counted and views are always 0")
 			}
-			events := event.NewService(postgres.NewEventStore(pool), opts...)
 			return api.New(
 				user.NewService(postgres.NewUserStore(pool)),
 				category.NewService(postgres.NewCategoryStore(pool)),
-				events,
+				event.NewService(postgres.NewEventStore(pool), opts...),
 				request.NewService(postgres.NewRequestStore(pool)),
-				compilation.NewService(postgres.NewCompilationStore(pool), events),
+				compilation.NewService(postgres.NewCompilationStore(pool)),
 				comment.NewService(postgres.NewCommentStore(pool)),
 				pool, log,
 			), nil
 		},
+		// Views are copied from stats-service into the events' table, so that
+		// lists can be ordered by them without asking it.
+		Workers: func(pool *pgxpool.Pool, log *slog.Logger) ([]service.Worker, error) {
+			stats, err := newStats(getenv)
+			if err != nil {
+				return nil, err
+			}
+			every, err := syncInterval(getenv)
+			if err != nil {
+				return nil, err
+			}
+			if stats == nil {
+				return nil, nil
+			}
+			viewSync := event.NewViewSync(postgres.NewEventStore(pool), stats, log)
+			return []service.Worker{func(ctx context.Context) { viewSync.Run(ctx, every) }}, nil
+		},
 	}
+}
+
+// newStats returns the client of stats-service, or nil if STATS_SERVICE_URL is not set.
+func newStats(getenv func(string) string) (*statsclient.Client, error) {
+	url := getenv("STATS_SERVICE_URL")
+	if url == "" {
+		return nil, nil
+	}
+	stats, err := statsclient.New(url)
+	if err != nil {
+		return nil, fmt.Errorf("STATS_SERVICE_URL: %w", err)
+	}
+	return stats, nil
+}
+
+// syncInterval reads VIEWS_SYNC_INTERVAL, such as "30s" or "5m".
+func syncInterval(getenv func(string) string) (time.Duration, error) {
+	raw := getenv("VIEWS_SYNC_INTERVAL")
+	if raw == "" {
+		return defaultSyncInterval, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < time.Second {
+		return 0, fmt.Errorf("VIEWS_SYNC_INTERVAL: %q must be a duration of at least 1s, such as 30s or 5m", raw)
+	}
+	return d, nil
 }

@@ -102,21 +102,14 @@ type Store interface {
 	List(ctx context.Context, pinned *bool, page paging.Page) ([]Compilation, error)
 }
 
-// Viewer fills in the number of views of events.
-type Viewer interface {
-	FillViews(ctx context.Context, events []event.Event)
-}
-
 // Service implements the use cases around compilations.
 type Service struct {
-	store  Store
-	viewer Viewer
+	store Store
 }
 
-// NewService returns a Service backed by store. A nil viewer leaves the
-// views of events at zero.
-func NewService(store Store, viewer Viewer) *Service {
-	return &Service{store: store, viewer: viewer}
+// NewService returns a Service backed by store.
+func NewService(store Store) *Service {
+	return &Service{store: store}
 }
 
 // Create adds a compilation.
@@ -133,7 +126,6 @@ func (s *Service) Create(ctx context.Context, in NewInput) (Compilation, error) 
 	if err != nil {
 		return Compilation{}, fmt.Errorf("create compilation: %w", err)
 	}
-	s.fill(ctx, []Compilation{c})
 	return c, nil
 }
 
@@ -158,7 +150,6 @@ func (s *Service) Update(ctx context.Context, id int64, p Patch) (Compilation, e
 	if err != nil {
 		return Compilation{}, fmt.Errorf("update compilation: %w", err)
 	}
-	s.fill(ctx, []Compilation{c})
 	return c, nil
 }
 
@@ -176,7 +167,6 @@ func (s *Service) Get(ctx context.Context, id int64) (Compilation, error) {
 	if err != nil {
 		return Compilation{}, fmt.Errorf("get compilation: %w", err)
 	}
-	s.fill(ctx, []Compilation{c})
 	return c, nil
 }
 
@@ -187,24 +177,5 @@ func (s *Service) List(ctx context.Context, pinned *bool, page paging.Page) ([]C
 	if err != nil {
 		return nil, fmt.Errorf("list compilations: %w", err)
 	}
-	s.fill(ctx, list)
 	return list, nil
-}
-
-// fill sets the views of the events of all the compilations with one request
-// to the statistics.
-func (s *Service) fill(ctx context.Context, list []Compilation) {
-	if s.viewer == nil {
-		return
-	}
-	var all []event.Event
-	for _, c := range list {
-		all = append(all, c.Events...)
-	}
-	s.viewer.FillViews(ctx, all)
-	next := 0
-	for i := range list {
-		copy(list[i].Events, all[next:next+len(list[i].Events)])
-		next += len(list[i].Events)
-	}
 }
