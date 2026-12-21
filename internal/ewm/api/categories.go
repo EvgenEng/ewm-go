@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
 
@@ -85,7 +86,7 @@ func (h *Handler) getCategory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) listCategories(w http.ResponseWriter, r *http.Request) {
-	page, err := queryPage(r)
+	page, err := queryPage(r, paging.ByID)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
@@ -99,5 +100,6 @@ func (h *Handler) listCategories(w http.ResponseWriter, r *http.Request) {
 	for i, c := range cats {
 		out[i] = toCategoryResponse(c)
 	}
+	setNextCursor(w, page, cats, func(c category.Category) paging.Cursor { return idCursor(c.ID) })
 	httpx.WriteJSON(w, r, http.StatusOK, out)
 }

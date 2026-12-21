@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
@@ -42,7 +43,7 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	page, err := queryPage(r)
+	page, err := queryPage(r, paging.ByID)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
@@ -56,6 +57,7 @@ func (h *Handler) listUsers(w http.ResponseWriter, r *http.Request) {
 	for i, u := range users {
 		out[i] = toUserResponse(u)
 	}
+	setNextCursor(w, page, users, func(u user.User) paging.Cursor { return idCursor(u.ID) })
 	httpx.WriteJSON(w, r, http.StatusOK, out)
 }
 

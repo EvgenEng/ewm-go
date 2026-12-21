@@ -122,7 +122,7 @@ func (h *Handler) listUserComments(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	page, err := queryPage(r)
+	page, err := queryOffsetPage(r)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
@@ -146,7 +146,7 @@ func (h *Handler) listEventComments(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	page, err := queryPage(r)
+	page, err := queryOffsetPage(r)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
@@ -173,7 +173,7 @@ func (h *Handler) searchComments(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	page, err := queryPage(r)
+	page, err := queryOffsetPage(r)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return

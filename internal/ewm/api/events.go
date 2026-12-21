@@ -5,6 +5,7 @@ import (
 
 	"github.com/EvgenEng/ewm-go/internal/apperr"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
+	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
 
@@ -220,7 +221,7 @@ func (h *Handler) listUserEvents(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	page, err := queryPage(r)
+	page, err := queryPage(r, paging.ByID)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
@@ -234,6 +235,7 @@ func (h *Handler) listUserEvents(w http.ResponseWriter, r *http.Request) {
 	for i, e := range events {
 		out[i] = toEventShort(e)
 	}
+	setNextCursor(w, page, events, func(e event.Event) paging.Cursor { return idCursor(e.ID) })
 	httpx.WriteJSON(w, r, http.StatusOK, out)
 }
 
@@ -286,7 +288,7 @@ func (h *Handler) searchEvents(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	page, err := queryPage(r)
+	page, err := queryPage(r, paging.ByID)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
@@ -300,6 +302,7 @@ func (h *Handler) searchEvents(w http.ResponseWriter, r *http.Request) {
 	for i, e := range events {
 		out[i] = toEventFull(e)
 	}
+	setNextCursor(w, page, events, func(e event.Event) paging.Cursor { return idCursor(e.ID) })
 	httpx.WriteJSON(w, r, http.StatusOK, out)
 }
 
@@ -379,7 +382,7 @@ func (h *Handler) searchPublicEvents(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	page, err := queryPage(r)
+	page, err := queryOffsetPage(r)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
