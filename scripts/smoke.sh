@@ -114,6 +114,22 @@ for url in "$stats" "$main"; do
   grep -q '^openapi: 3.0.3' <<<"$spec"
 done
 
+echo "== cursor paging"
+# one user a page: the header leads to the next one, and the last page has none
+headers=$(curl -fsS -D - -o /dev/null "$main/admin/users?size=1")
+cursor=$(sed -n 's/^[Xx]-[Nn]ext-[Cc]ursor: \([^\r]*\).*/\1/p' <<<"$headers")
+test -n "$cursor"
+page=$(curl -fsS "$main/admin/users?size=1&cursor=$cursor")
+second=$(curl -fsS "$main/admin/users?from=1&size=1")
+test "$page" = "$second"
+expect 400 status "$main/admin/users?from=1&cursor=$cursor"
+expect 400 status "$main/admin/users?cursor=garbage"
+headers=$(curl -fsS -D - -o /dev/null "$main/admin/users?size=1000")
+if grep -qi '^x-next-cursor' <<<"$headers"; then
+  echo 'the last page has a next cursor' >&2
+  exit 1
+fi
+
 echo "== comments"
 expect 201 status -X POST "$main/users/$guest_id/events/1/comments" -H 'Content-Type: application/json' -d '{"message":"Отличный концерт!"}'
 expect 400 status -X POST "$main/users/$guest_id/events/1/comments" -H 'Content-Type: application/json' -d '{"message":"да"}'

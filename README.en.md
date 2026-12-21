@@ -73,6 +73,30 @@ balancer can notice) and `GET /metrics` (Prometheus).
   `time() - ewm_views_sync_last_success_timestamp_seconds`), plus the standard `go_*` and `process_*`.
   `/metrics` shares the API port and has no access control: restrict it at the reverse proxy.
 
+## Paging
+
+Every list takes `from` and `size`, as in the original specification, and long lists can be read with a **cursor**:
+
+```
+curl -i 'localhost:8080/admin/users?size=100'
+# X-Next-Cursor: eyJrIjoiaWQiLCJpIjoxMDB9
+curl 'localhost:8080/admin/users?size=100&cursor=eyJrIjoiaWQiLCJpIjoxMDB9'
+```
+
+- A full page answers with `X-Next-Cursor`; its value is the `cursor` of the next request. A page shorter than `size`
+  is the last one and has no header. The body is still an array, so clients that do not need cursors do not notice.
+- `cursor` replaces `from`; both together are `400`. The token is opaque; a token of another list, or of another
+  `sort`, is `400` too.
+- A cursor is the position of the last item returned, and the next page is chosen by a condition on the sort key
+  (`WHERE (event_date, id) > (...)`), not by skipping rows. A page therefore costs the same at any depth, and items
+  added or removed meanwhile neither shift the neighbouring pages nor repeat, which `OFFSET` cannot promise.
+- Orders: by `id` (users, categories, the events of a user, the administrator's event search, compilations), by time
+  and `id` (comments), by event date and `id` (`GET /events`), by views, date and `id` (`GET /events?sort=VIEWS`).
+  The last key is always `id`, so items with equal keys are neither lost nor repeated.
+- The views counter changes (a background sync refreshes it) while a cursor remembers the value at the time. An event
+  whose views overtake the cursor between two requests does not show up on the next page, which is the price of
+  keyset paging on a counter. Sort by date for an exact walk in a fixed order.
+
 ## API documentation (OpenAPI)
 
 Both services are described by an OpenAPI 3.0 document and serve it themselves:

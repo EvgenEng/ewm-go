@@ -22,17 +22,44 @@ func pathID(r *http.Request, name string) (int64, error) {
 	return id, nil
 }
 
-// queryPage reads the "from" and "size" parameters of a list request.
-func queryPage(r *http.Request) (paging.Page, error) {
-	from, err := queryInt(r, "from", 0)
-	if err != nil {
-		return paging.Page{}, err
-	}
+// NextCursorHeader carries the token of the next page of a list. A page with
+// fewer items than asked for is the last one, and the header is absent.
+const NextCursorHeader = "X-Next-Cursor"
+
+// queryPage reads the paging parameters of a list that is ordered as kind:
+// "size", and either "from" or "cursor".
+func queryPage(r *http.Request, kind paging.Kind) (paging.Page, error) {
 	size, err := queryInt(r, "size", paging.DefaultSize)
 	if err != nil {
 		return paging.Page{}, err
 	}
-	return paging.New(from, size)
+	query := r.URL.Query()
+	if !query.Has("cursor") {
+		from, err := queryInt(r, "from", 0)
+		if err != nil {
+			return paging.Page{}, err
+		}
+		return paging.New(from, size)
+	}
+	if query.Has("from") {
+		return paging.Page{}, apperr.New(apperr.Invalid, "cursor: cannot be combined with from")
+	}
+	after, err := paging.Decode(query.Get("cursor"), kind)
+	if err != nil {
+		return paging.Page{}, err
+	}
+	return paging.After(after, size)
+}
+
+func idCursor(id int64) paging.Cursor { return paging.Cursor{Kind: paging.ByID, ID: id} }
+
+// setNextCursor tells where the next page of a list starts. A page that is
+// full may have more items behind it; a short one is the end of the list.
+func setNextCursor[T any](w http.ResponseWriter, page paging.Page, items []T, cursorOf func(T) paging.Cursor) {
+	if len(items) == 0 || len(items) < page.Size {
+		return
+	}
+	w.Header().Set(NextCursorHeader, cursorOf(items[len(items)-1]).Encode())
 }
 
 func queryInt(r *http.Request, name string, fallback int) (int, error) {

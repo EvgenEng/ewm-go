@@ -80,7 +80,8 @@ func (s *CategoryStore) Get(ctx context.Context, id int64) (category.Category, e
 // List returns a window of categories ordered by ID.
 func (s *CategoryStore) List(ctx context.Context, page paging.Page) ([]category.Category, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, name FROM categories ORDER BY id LIMIT $1 OFFSET $2`, page.Size, page.From)
+		`SELECT id, name FROM categories WHERE $3::bigint IS NULL OR id > $3 ORDER BY id LIMIT $1 OFFSET $2`,
+		page.Size, page.From, page.AfterID())
 	if err != nil {
 		return nil, fmt.Errorf("query categories: %w", err)
 	}

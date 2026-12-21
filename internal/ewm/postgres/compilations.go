@@ -191,8 +191,9 @@ func (s *CompilationStore) Get(ctx context.Context, id int64) (compilation.Compi
 func (s *CompilationStore) List(ctx context.Context, pinned *bool, page paging.Page) ([]compilation.Compilation, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, title, pinned FROM compilations
-		WHERE $1::boolean IS NULL OR pinned = $1
-		ORDER BY id LIMIT $2 OFFSET $3`, pinned, page.Size, page.From)
+		WHERE ($1::boolean IS NULL OR pinned = $1)
+		  AND ($4::bigint IS NULL OR id > $4)
+		ORDER BY id LIMIT $2 OFFSET $3`, pinned, page.Size, page.From, page.AfterID())
 	if err != nil {
 		return nil, fmt.Errorf("query compilations: %w", err)
 	}

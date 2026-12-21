@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/compilation"
+	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
 
@@ -104,7 +105,7 @@ func (h *Handler) listCompilations(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	page, err := queryPage(r)
+	page, err := queryPage(r, paging.ByID)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
@@ -118,5 +119,6 @@ func (h *Handler) listCompilations(w http.ResponseWriter, r *http.Request) {
 	for i, c := range list {
 		out[i] = toCompilationJSON(c)
 	}
+	setNextCursor(w, page, list, func(c compilation.Compilation) paging.Cursor { return idCursor(c.ID) })
 	httpx.WriteJSON(w, r, http.StatusOK, out)
 }
