@@ -65,6 +65,8 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 	if err != nil {
 		return err
 	}
+	// Outermost, so that everything inside, access log included, sees the id.
+	handler = httpx.Chain(handler, httpx.RequestID())
 	var workers []Worker
 	if spec.Workers != nil {
 		if workers, err = spec.Workers(pool, log); err != nil {

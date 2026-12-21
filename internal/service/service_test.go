@@ -67,7 +67,7 @@ func TestRunServesUntilCanceled(t *testing.T) {
 		}), spec)
 	}()
 
-	var body string
+	var body, requestID string
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		resp, err := http.Get("http://" + addr)
@@ -75,6 +75,7 @@ func TestRunServesUntilCanceled(t *testing.T) {
 			b, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
 			body = string(b)
+			requestID = resp.Header.Get("X-Request-Id")
 			break
 		}
 		if time.Now().After(deadline) {
@@ -84,6 +85,9 @@ func TestRunServesUntilCanceled(t *testing.T) {
 	}
 	if body != "pong" {
 		t.Errorf("body = %q", body)
+	}
+	if requestID == "" {
+		t.Error("the response has no X-Request-Id")
 	}
 	if !migrated {
 		t.Error("migrations were not applied before serving")

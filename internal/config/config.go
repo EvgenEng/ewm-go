@@ -9,6 +9,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
 
 // Config holds the settings every service understands.
@@ -57,10 +59,11 @@ func Load(getenv func(string) string, defaultAddr string) (Config, error) {
 // Logger builds the logger described by the configuration.
 func (c Config) Logger() *slog.Logger {
 	opts := &slog.HandlerOptions{Level: c.LogLevel}
+	var h slog.Handler = slog.NewTextHandler(os.Stderr, opts)
 	if c.JSONLogs {
-		return slog.New(slog.NewJSONHandler(os.Stderr, opts))
+		h = slog.NewJSONHandler(os.Stderr, opts)
 	}
-	return slog.New(slog.NewTextHandler(os.Stderr, opts))
+	return slog.New(httpx.LogRequestID(h))
 }
 
 func valueOr(v, fallback string) string {
