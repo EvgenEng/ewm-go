@@ -12,9 +12,12 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/EvgenEng/ewm-go/internal/config"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
+	"github.com/EvgenEng/ewm-go/internal/metrics"
 	"github.com/EvgenEng/ewm-go/internal/pgdb"
 	"github.com/EvgenEng/ewm-go/internal/version"
 )
@@ -66,11 +69,15 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 		return err
 	}
 	ready := NewReadiness(pool)
+	reg := prometheus.NewRegistry()
+	httpMetrics := metrics.NewHTTP(reg)
 	root := http.NewServeMux()
 	root.Handle("GET /readyz", ready)
+	root.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}))
 	root.Handle("/", handler)
-	// Outermost, so that everything inside, access log included, sees the id.
-	handler = httpx.Chain(root, httpx.RequestID())
+	// The request id is outermost, so that everything inside, access log
+	// included, sees it. The metrics wrap the router, which names the route.
+	handler = httpx.Chain(root, httpx.RequestID(), httpMetrics.Middleware())
 	var workers []Worker
 	if spec.Workers != nil {
 		if workers, err = spec.Workers(pool, log); err != nil {

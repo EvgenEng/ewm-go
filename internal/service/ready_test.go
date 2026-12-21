@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -92,5 +93,66 @@ func TestReadyzGoesUnreadyBeforeTheServerStops(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not return after the delay")
+	}
+}
+
+func TestMetricsEndpointExposesHTTPMetrics(t *testing.T) {
+	addr := freeAddr(t)
+	spec := newSpec(func(context.Context, *pgxpool.Pool) error { return nil })
+	// A router of its own, as the real services have: it names the route of each request.
+	spec.Handler = func(*pgxpool.Pool, *slog.Logger) (http.Handler, error) {
+		mux := http.NewServeMux()
+		mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "pong") })
+		return mux, nil
+	}
+	dbURL := pgtest.Schema(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- service.Run(ctx, environment(map[string]string{"DATABASE_URL": dbURL, "HTTP_ADDR": addr, "LOG_LEVEL": "error"}), spec)
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run = %v", err)
+		}
+	}()
+
+	get := func(path string) (int, string) {
+		resp, err := http.Get("http://" + addr + path)
+		if err != nil {
+			return -1, ""
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if code, _ := get("/readyz"); code == http.StatusOK {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the service did not come up")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	get("/")
+	get("/no/such/page")
+
+	code, body := get("/metrics")
+	if code != http.StatusOK {
+		t.Fatalf("/metrics: %d", code)
+	}
+	for _, want := range []string{
+		`ewm_http_requests_total{code="200",method="GET",route="GET /{$}"} 1`,
+		`ewm_http_requests_total{code="404",method="GET",route="unmatched"} 1`,
+		`ewm_http_requests_total{code="200",method="GET",route="GET /readyz"}`,
+		"ewm_http_request_duration_seconds_bucket",
+		"ewm_http_requests_in_flight 1", // the scrape itself
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/metrics lacks %q", want)
+		}
 	}
 }
