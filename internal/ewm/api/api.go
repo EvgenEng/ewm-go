@@ -99,50 +99,76 @@ func New(users Users, categories Categories, events Events, requests Requests, c
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /admin/users", h.createUser)
-	mux.HandleFunc("GET /admin/users", h.listUsers)
-	mux.HandleFunc("DELETE /admin/users/{userId}", h.deleteUser)
-
-	mux.HandleFunc("POST /admin/categories", h.createCategory)
-	mux.HandleFunc("PATCH /admin/categories/{catId}", h.renameCategory)
-	mux.HandleFunc("DELETE /admin/categories/{catId}", h.deleteCategory)
-	mux.HandleFunc("GET /categories", h.listCategories)
-	mux.HandleFunc("GET /categories/{catId}", h.getCategory)
-
-	mux.HandleFunc("POST /users/{userId}/events", h.createEvent)
-	mux.HandleFunc("GET /users/{userId}/events", h.listUserEvents)
-	mux.HandleFunc("GET /users/{userId}/events/{eventId}", h.getUserEvent)
-	mux.HandleFunc("PATCH /users/{userId}/events/{eventId}", h.updateUserEvent)
-
-	mux.HandleFunc("GET /users/{userId}/events/{eventId}/requests", h.listEventRequests)
-	mux.HandleFunc("PATCH /users/{userId}/events/{eventId}/requests", h.moderateRequests)
-	mux.HandleFunc("POST /users/{userId}/requests", h.createRequest)
-	mux.HandleFunc("GET /users/{userId}/requests", h.listUserRequests)
-	mux.HandleFunc("PATCH /users/{userId}/requests/{requestId}/cancel", h.cancelRequest)
-
-	mux.HandleFunc("GET /admin/events", h.searchEvents)
-	mux.HandleFunc("PATCH /admin/events/{eventId}", h.updateAdminEvent)
-
-	mux.HandleFunc("GET /events", h.searchPublicEvents)
-	mux.HandleFunc("GET /events/{id}", h.getPublicEvent)
-
-	mux.HandleFunc("POST /admin/compilations", h.createCompilation)
-	mux.HandleFunc("PATCH /admin/compilations/{compId}", h.updateCompilation)
-	mux.HandleFunc("DELETE /admin/compilations/{compId}", h.deleteCompilation)
-	mux.HandleFunc("GET /compilations", h.listCompilations)
-	mux.HandleFunc("GET /compilations/{compId}", h.getCompilation)
-
-	mux.HandleFunc("POST /users/{userId}/events/{eventId}/comments", h.createComment)
-	mux.HandleFunc("GET /users/{userId}/comments", h.listUserComments)
-	mux.HandleFunc("PATCH /users/{userId}/comments/{commentId}", h.editComment)
-	mux.HandleFunc("DELETE /users/{userId}/comments/{commentId}", h.deleteOwnComment)
-	mux.HandleFunc("GET /events/{id}/comments", h.listEventComments)
-	mux.HandleFunc("GET /admin/comments", h.searchComments)
-	mux.HandleFunc("DELETE /admin/comments/{commentId}", h.deleteComment)
-
-	mux.HandleFunc("GET /healthz", h.health)
+	for _, r := range h.routes() {
+		mux.HandleFunc(r.pattern, r.handler)
+	}
 
 	return httpx.Chain(mux, httpx.Recover(log), httpx.AccessLog(log))
+}
+
+// route is a pattern of the standard router, "METHOD /path/{param}", and its handler.
+type route struct {
+	pattern string
+	handler http.HandlerFunc
+}
+
+// routes lists every endpoint of the service.
+func (h *Handler) routes() []route {
+	return []route{
+		{"POST /admin/users", h.createUser},
+		{"GET /admin/users", h.listUsers},
+		{"DELETE /admin/users/{userId}", h.deleteUser},
+
+		{"POST /admin/categories", h.createCategory},
+		{"PATCH /admin/categories/{catId}", h.renameCategory},
+		{"DELETE /admin/categories/{catId}", h.deleteCategory},
+		{"GET /categories", h.listCategories},
+		{"GET /categories/{catId}", h.getCategory},
+
+		{"POST /users/{userId}/events", h.createEvent},
+		{"GET /users/{userId}/events", h.listUserEvents},
+		{"GET /users/{userId}/events/{eventId}", h.getUserEvent},
+		{"PATCH /users/{userId}/events/{eventId}", h.updateUserEvent},
+
+		{"GET /users/{userId}/events/{eventId}/requests", h.listEventRequests},
+		{"PATCH /users/{userId}/events/{eventId}/requests", h.moderateRequests},
+		{"POST /users/{userId}/requests", h.createRequest},
+		{"GET /users/{userId}/requests", h.listUserRequests},
+		{"PATCH /users/{userId}/requests/{requestId}/cancel", h.cancelRequest},
+
+		{"GET /admin/events", h.searchEvents},
+		{"PATCH /admin/events/{eventId}", h.updateAdminEvent},
+
+		{"GET /events", h.searchPublicEvents},
+		{"GET /events/{id}", h.getPublicEvent},
+
+		{"POST /admin/compilations", h.createCompilation},
+		{"PATCH /admin/compilations/{compId}", h.updateCompilation},
+		{"DELETE /admin/compilations/{compId}", h.deleteCompilation},
+		{"GET /compilations", h.listCompilations},
+		{"GET /compilations/{compId}", h.getCompilation},
+
+		{"POST /users/{userId}/events/{eventId}/comments", h.createComment},
+		{"GET /users/{userId}/comments", h.listUserComments},
+		{"PATCH /users/{userId}/comments/{commentId}", h.editComment},
+		{"DELETE /users/{userId}/comments/{commentId}", h.deleteOwnComment},
+		{"GET /events/{id}/comments", h.listEventComments},
+		{"GET /admin/comments", h.searchComments},
+		{"DELETE /admin/comments/{commentId}", h.deleteComment},
+
+		{"GET /healthz", h.health},
+	}
+}
+
+// Patterns returns the route patterns of the main service, such as
+// "GET /events/{id}". The OpenAPI document is checked against this list.
+func Patterns() []string {
+	routes := (&Handler{}).routes()
+	patterns := make([]string, len(routes))
+	for i, r := range routes {
+		patterns[i] = r.pattern
+	}
+	return patterns
 }
 
 func (h *Handler) health(w http.ResponseWriter, r *http.Request) {

@@ -361,3 +361,25 @@ func TestHealth(t *testing.T) {
 		t.Errorf("database down: status = %d, want 503", resp.StatusCode)
 	}
 }
+
+func TestPatternsListEveryRoute(t *testing.T) {
+	patterns := api.Patterns()
+	if len(patterns) < 30 {
+		t.Fatalf("only %d patterns: %v", len(patterns), patterns)
+	}
+	seen := map[string]bool{}
+	for _, p := range patterns {
+		if seen[p] {
+			t.Errorf("%q is registered twice", p)
+		}
+		seen[p] = true
+		if method, path, ok := strings.Cut(p, " "); !ok || method == "" || !strings.HasPrefix(path, "/") {
+			t.Errorf("%q is not of the form \"METHOD /path\"", p)
+		}
+	}
+	for _, want := range []string{"GET /events/{id}", "POST /admin/users", "GET /healthz"} {
+		if !seen[want] {
+			t.Errorf("%q is missing", want)
+		}
+	}
+}

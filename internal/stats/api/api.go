@@ -37,11 +37,36 @@ func New(svc Service, db Pinger, log *slog.Logger) http.Handler {
 	h := &Handler{svc: svc, db: db, log: log}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /hit", h.hit)
-	mux.HandleFunc("GET /stats", h.stats)
-	mux.HandleFunc("GET /healthz", h.health)
+	for _, r := range h.routes() {
+		mux.HandleFunc(r.pattern, r.handler)
+	}
 
 	return httpx.Chain(mux, httpx.Recover(log), httpx.AccessLog(log))
+}
+
+// route is a pattern of the standard router, "METHOD /path", and its handler.
+type route struct {
+	pattern string
+	handler http.HandlerFunc
+}
+
+func (h *Handler) routes() []route {
+	return []route{
+		{"POST /hit", h.hit},
+		{"GET /stats", h.stats},
+		{"GET /healthz", h.health},
+	}
+}
+
+// Patterns returns the route patterns of the statistics service, such as
+// "GET /stats". The OpenAPI document is checked against this list.
+func Patterns() []string {
+	routes := (&Handler{}).routes()
+	patterns := make([]string, len(routes))
+	for i, r := range routes {
+		patterns[i] = r.pattern
+	}
+	return patterns
 }
 
 type hitRequest struct {

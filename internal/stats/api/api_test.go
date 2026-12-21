@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -279,4 +280,12 @@ func TestHealth(t *testing.T) {
 			t.Errorf("status = %d, want 503", resp.StatusCode)
 		}
 	})
+}
+
+func TestPatternsListEveryRoute(t *testing.T) {
+	got := api.Patterns()
+	slices.Sort(got)
+	if want := []string{"GET /healthz", "GET /stats", "POST /hit"}; !slices.Equal(got, want) {
+		t.Errorf("patterns = %v, want %v", got, want)
+	}
 }
