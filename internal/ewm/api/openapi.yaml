@@ -1,0 +1,825 @@
+openapi: 3.0.3
+info:
+  title: Explore With Me, main service
+  description: |
+    Posters of events and the search for company to join them: users,
+    categories, events with moderation, participation requests, compilations
+    and comments.
+
+    Dates and times are UTC and written as `yyyy-MM-dd HH:mm:ss`; the creation
+    time of a participation request is `yyyy-MM-ddTHH:mm:ss.SSS`.
+
+    Every list takes `from` (how many items to skip) and `size` (how many to
+    return, 10 by default, at most 1000). A parameter that holds a list can be
+    repeated (`ids=1&ids=2`) or written with commas (`ids=1,2`).
+
+    Every error has the body `ApiError`. A request that is not valid is 400, a
+    missing object is 404, a request that breaks a rule of the domain is 409,
+    anything unexpected is 500. Every response carries `X-Request-Id`, which a
+    client may send to follow a request through the logs.
+  version: 1.3.0
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:8080
+    description: Local run (docker compose)
+tags:
+  - name: Admin, users
+  - name: Admin, categories
+  - name: Public, categories
+  - name: Private, events
+  - name: Private, requests
+  - name: Admin, events
+  - name: Public, events
+  - name: Admin, compilations
+  - name: Public, compilations
+  - name: Private, comments
+  - name: Public, comments
+  - name: Admin, comments
+  - name: Operations
+paths:
+  /admin/users:
+    post:
+      tags: [Admin, users]
+      operationId: createUser
+      summary: Add a user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewUser'
+      responses:
+        '201':
+          description: The user is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+    get:
+      tags: [Admin, users]
+      operationId: getUsers
+      summary: List users
+      description: Users in the order of their identifiers. With `ids` only these users are returned.
+      parameters:
+        - name: ids
+          in: query
+          description: Identifiers of the users to return.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: integer
+              format: int64
+              minimum: 1
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: The users; an empty list when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /admin/users/{userId}:
+    delete:
+      tags: [Admin, users]
+      operationId: deleteUser
+      summary: Delete a user
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '204':
+          description: The user is deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /admin/categories:
+    post:
+      tags: [Admin, categories]
+      operationId: createCategory
+      summary: Add a category
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewCategory'
+      responses:
+        '201':
+          description: The category is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /admin/categories/{catId}:
+    patch:
+      tags: [Admin, categories]
+      operationId: renameCategory
+      summary: Rename a category
+      parameters:
+        - $ref: '#/components/parameters/CatId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewCategory'
+      responses:
+        '200':
+          description: The category is renamed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+    delete:
+      tags: [Admin, categories]
+      operationId: deleteCategory
+      summary: Delete a category
+      description: A category that has events cannot be deleted.
+      parameters:
+        - $ref: '#/components/parameters/CatId'
+      responses:
+        '204':
+          description: The category is deleted.
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /categories:
+    get:
+      tags: [Public, categories]
+      operationId: getCategories
+      summary: List categories
+      parameters:
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/Size'
+      responses:
+        '200':
+          description: The categories; an empty list when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /categories/{catId}:
+    get:
+      tags: [Public, categories]
+      operationId: getCategory
+      summary: Get a category
+      parameters:
+        - $ref: '#/components/parameters/CatId'
+      responses:
+        '200':
+          description: The category.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /healthz:
+    get:
+      tags: [Operations]
+      operationId: health
+      summary: Liveness and database check
+      responses:
+        '200':
+          description: The service works and the database answers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '503':
+          description: The database does not answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /readyz:
+    get:
+      tags: [Operations]
+      operationId: ready
+      summary: Readiness
+      description: Fails while the service shuts down or the database is unavailable, so a balancer stops sending requests.
+      responses:
+        '200':
+          description: Ready to serve.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '503':
+          description: Not ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /metrics:
+    get:
+      tags: [Operations]
+      operationId: metrics
+      summary: Prometheus metrics
+      responses:
+        '200':
+          description: Metrics in the Prometheus text format.
+          content:
+            text/plain:
+              schema:
+                type: string
+  /openapi.yaml:
+    get:
+      tags: [Operations]
+      operationId: openapi
+      summary: This document
+      responses:
+        '200':
+          description: The OpenAPI document.
+          content:
+            application/yaml:
+              schema:
+                type: string
+components:
+  parameters:
+    From:
+      name: from
+      in: query
+      description: How many items to skip from the start of the list.
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    Size:
+      name: size
+      in: query
+      description: How many items to return.
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 10
+    RangeStart:
+      name: rangeStart
+      in: query
+      description: Earliest date of the events, inclusive.
+      schema:
+        $ref: '#/components/schemas/DateTime'
+    RangeEnd:
+      name: rangeEnd
+      in: query
+      description: Latest date of the events, inclusive.
+      schema:
+        $ref: '#/components/schemas/DateTime'
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    EventId:
+      name: eventId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    CatId:
+      name: catId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    CompId:
+      name: compId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    CommentId:
+      name: commentId
+      in: path
+      required: true
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+  responses:
+    BadRequest:
+      description: The request is incorrect.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    NotFound:
+      description: The object was not found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Conflict:
+      description: The request breaks an integrity rule.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Internal:
+      description: Unexpected error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+  schemas:
+    DateTime:
+      type: string
+      description: UTC date and time, `yyyy-MM-dd HH:mm:ss`.
+      pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+      example: '2027-01-15 18:00:00'
+    ApiError:
+      type: object
+      required: [status, reason, message, timestamp]
+      properties:
+        errors:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          description: The HTTP status name.
+          example: NOT_FOUND
+        reason:
+          type: string
+          example: The required object was not found.
+        message:
+          type: string
+          example: event with id=42 was not found
+        timestamp:
+          $ref: '#/components/schemas/DateTime'
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          example: ok
+    NewUser:
+      type: object
+      required: [name, email]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 250
+          example: Ivan Petrov
+        email:
+          type: string
+          description: A unique address, 6 to 254 characters.
+          minLength: 6
+          maxLength: 254
+          example: ivan.petrov@practicummail.ru
+    User:
+      type: object
+      required: [id, name, email]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        name:
+          type: string
+          example: Ivan Petrov
+        email:
+          type: string
+          example: ivan.petrov@practicummail.ru
+    UserShort:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 3
+        name:
+          type: string
+          example: Ivan Petrov
+    NewCategory:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          description: Ignored; the service gives the identifier.
+        name:
+          type: string
+          description: A unique name, 1 to 50 characters.
+          minLength: 1
+          maxLength: 50
+          example: Concerts
+    Category:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        name:
+          type: string
+          example: Concerts
+    Location:
+      type: object
+      required: [lat, lon]
+      additionalProperties: false
+      properties:
+        lat:
+          type: number
+          format: double
+          minimum: -90
+          maximum: 90
+          example: 55.754167
+        lon:
+          type: number
+          format: double
+          minimum: -180
+          maximum: 180
+          example: 37.62
+    EventState:
+      type: string
+      enum: [PENDING, PUBLISHED, CANCELED]
+    NewEvent:
+      type: object
+      required: [annotation, category, description, eventDate, location, title]
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 120
+          example: Evening concert in the park
+        annotation:
+          type: string
+          minLength: 20
+          maxLength: 2000
+          example: A short concert of chamber music under the open sky.
+        description:
+          type: string
+          minLength: 20
+          maxLength: 7000
+          example: The orchestra plays for two hours, bring a blanket and warm tea.
+        category:
+          type: integer
+          format: int64
+          minimum: 1
+          example: 2
+        eventDate:
+          $ref: '#/components/schemas/DateTime'
+        location:
+          $ref: '#/components/schemas/Location'
+        paid:
+          type: boolean
+          default: false
+        participantLimit:
+          type: integer
+          description: How many participants are allowed; 0 means no limit.
+          minimum: 0
+          default: 0
+        requestModeration:
+          type: boolean
+          description: Whether the initiator confirms requests; true when absent.
+          default: true
+    UpdateEventUser:
+      type: object
+      description: Fields that are absent stay as they are.
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 120
+        annotation:
+          type: string
+          minLength: 20
+          maxLength: 2000
+        description:
+          type: string
+          minLength: 20
+          maxLength: 7000
+        category:
+          type: integer
+          format: int64
+          minimum: 1
+        eventDate:
+          $ref: '#/components/schemas/DateTime'
+        location:
+          $ref: '#/components/schemas/Location'
+        paid:
+          type: boolean
+        participantLimit:
+          type: integer
+          minimum: 0
+        requestModeration:
+          type: boolean
+        stateAction:
+          type: string
+          description: Send the event to review or cancel the review.
+          enum: [SEND_TO_REVIEW, CANCEL_REVIEW]
+    UpdateEventAdmin:
+      type: object
+      description: Fields that are absent stay as they are.
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 3
+          maxLength: 120
+        annotation:
+          type: string
+          minLength: 20
+          maxLength: 2000
+        description:
+          type: string
+          minLength: 20
+          maxLength: 7000
+        category:
+          type: integer
+          format: int64
+          minimum: 1
+        eventDate:
+          $ref: '#/components/schemas/DateTime'
+        location:
+          $ref: '#/components/schemas/Location'
+        paid:
+          type: boolean
+        participantLimit:
+          type: integer
+          minimum: 0
+        requestModeration:
+          type: boolean
+        stateAction:
+          type: string
+          description: Publish the event or reject it.
+          enum: [PUBLISH_EVENT, REJECT_EVENT]
+    CategoryRef:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+    EventShort:
+      type: object
+      required: [id, title, annotation, category, initiator, eventDate, paid, confirmedRequests, views, commentsCount]
+      properties:
+        id:
+          type: integer
+          format: int64
+        title:
+          type: string
+        annotation:
+          type: string
+        category:
+          $ref: '#/components/schemas/CategoryRef'
+        initiator:
+          $ref: '#/components/schemas/UserShort'
+        eventDate:
+          $ref: '#/components/schemas/DateTime'
+        paid:
+          type: boolean
+        confirmedRequests:
+          type: integer
+          format: int64
+        views:
+          type: integer
+          format: int64
+          description: How many times the event was viewed, from the statistics service.
+        commentsCount:
+          type: integer
+          format: int64
+    EventFull:
+      type: object
+      required: [id, title, annotation, description, category, initiator, location, eventDate, createdOn, paid, participantLimit, requestModeration, state, confirmedRequests, views, commentsCount]
+      properties:
+        id:
+          type: integer
+          format: int64
+        title:
+          type: string
+        annotation:
+          type: string
+        description:
+          type: string
+        category:
+          $ref: '#/components/schemas/CategoryRef'
+        initiator:
+          $ref: '#/components/schemas/UserShort'
+        location:
+          $ref: '#/components/schemas/Location'
+        eventDate:
+          $ref: '#/components/schemas/DateTime'
+        createdOn:
+          $ref: '#/components/schemas/DateTime'
+        publishedOn:
+          type: string
+          nullable: true
+          description: When the event was published; null while it is not.
+          pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+        paid:
+          type: boolean
+        participantLimit:
+          type: integer
+        requestModeration:
+          type: boolean
+        state:
+          $ref: '#/components/schemas/EventState'
+        confirmedRequests:
+          type: integer
+          format: int64
+        views:
+          type: integer
+          format: int64
+        commentsCount:
+          type: integer
+          format: int64
+    RequestStatus:
+      type: string
+      enum: [PENDING, CONFIRMED, REJECTED, CANCELED]
+    ParticipationRequest:
+      type: object
+      required: [id, event, requester, created, status]
+      properties:
+        id:
+          type: integer
+          format: int64
+        event:
+          type: integer
+          format: int64
+        requester:
+          type: integer
+          format: int64
+        created:
+          type: string
+          description: UTC time, `yyyy-MM-ddTHH:mm:ss.SSS`.
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}$'
+          example: '2027-01-10T12:30:15.123'
+        status:
+          $ref: '#/components/schemas/RequestStatus'
+    RequestStatusUpdate:
+      type: object
+      required: [requestIds, status]
+      additionalProperties: false
+      properties:
+        requestIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+        status:
+          type: string
+          enum: [CONFIRMED, REJECTED]
+    RequestStatusUpdateResult:
+      type: object
+      required: [confirmedRequests, rejectedRequests]
+      properties:
+        confirmedRequests:
+          type: array
+          items:
+            $ref: '#/components/schemas/ParticipationRequest'
+        rejectedRequests:
+          type: array
+          items:
+            $ref: '#/components/schemas/ParticipationRequest'
+    NewCompilation:
+      type: object
+      required: [title]
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 50
+          example: Summer evenings
+        pinned:
+          type: boolean
+          default: false
+        events:
+          type: array
+          description: Identifiers of published events.
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+    UpdateCompilation:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 50
+        pinned:
+          type: boolean
+        events:
+          type: array
+          items:
+            type: integer
+            format: int64
+            minimum: 1
+    Compilation:
+      type: object
+      required: [id, title, pinned, events]
+      properties:
+        id:
+          type: integer
+          format: int64
+        title:
+          type: string
+        pinned:
+          type: boolean
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/EventShort'
+    NewComment:
+      type: object
+      required: [message]
+      additionalProperties: false
+      properties:
+        message:
+          type: string
+          minLength: 3
+          maxLength: 2000
+          example: See you there!
+    Comment:
+      type: object
+      required: [id, event, author, message, created]
+      properties:
+        id:
+          type: integer
+          format: int64
+        event:
+          type: integer
+          format: int64
+        author:
+          $ref: '#/components/schemas/UserShort'
+        message:
+          type: string
+        created:
+          $ref: '#/components/schemas/DateTime'

@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
+	"github.com/EvgenEng/ewm-go/internal/openapitest"
 )
 
 type fakeUsers struct {
@@ -377,9 +379,63 @@ func TestPatternsListEveryRoute(t *testing.T) {
 			t.Errorf("%q is not of the form \"METHOD /path\"", p)
 		}
 	}
-	for _, want := range []string{"GET /events/{id}", "POST /admin/users", "GET /healthz"} {
+	for _, want := range []string{"GET /events/{id}", "POST /admin/users", "GET /healthz", "GET /openapi.yaml"} {
 		if !seen[want] {
 			t.Errorf("%q is missing", want)
 		}
+	}
+}
+
+// notDocumentedYet lists the routes whose OpenAPI description is still to come.
+var notDocumentedYet = map[string]bool{
+	"POST /users/{userId}/events":                       true,
+	"GET /users/{userId}/events":                        true,
+	"GET /users/{userId}/events/{eventId}":              true,
+	"PATCH /users/{userId}/events/{eventId}":            true,
+	"GET /users/{userId}/events/{eventId}/requests":     true,
+	"PATCH /users/{userId}/events/{eventId}/requests":   true,
+	"POST /users/{userId}/requests":                     true,
+	"GET /users/{userId}/requests":                      true,
+	"PATCH /users/{userId}/requests/{requestId}/cancel": true,
+	"GET /admin/events":                                 true,
+	"PATCH /admin/events/{eventId}":                     true,
+	"GET /events":                                       true,
+	"GET /events/{id}":                                  true,
+	"POST /admin/compilations":                          true,
+	"PATCH /admin/compilations/{compId}":                true,
+	"DELETE /admin/compilations/{compId}":               true,
+	"GET /compilations":                                 true,
+	"GET /compilations/{compId}":                        true,
+	"POST /users/{userId}/events/{eventId}/comments":    true,
+	"GET /users/{userId}/comments":                      true,
+	"PATCH /users/{userId}/comments/{commentId}":        true,
+	"DELETE /users/{userId}/comments/{commentId}":       true,
+	"GET /events/{id}/comments":                         true,
+	"GET /admin/comments":                               true,
+	"DELETE /admin/comments/{commentId}":                true,
+}
+
+func TestOpenAPIMatchesRoutes(t *testing.T) {
+	var patterns []string
+	for _, p := range api.Patterns() {
+		if !notDocumentedYet[p] {
+			patterns = append(patterns, p)
+		}
+	}
+	contract := openapitest.Load(t, api.OpenAPI())
+	contract.CheckRoutes(t, patterns, []string{"GET /readyz", "GET /metrics"})
+}
+
+func TestOpenAPIIsServed(t *testing.T) {
+	resp := newFixture(t, fakePinger{}).do(t, http.MethodGet, "/openapi.yaml", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /openapi.yaml = %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/yaml") {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !bytes.Equal(body, api.OpenAPI()) {
+		t.Error("the served document differs from the embedded one")
 	}
 }

@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	_ "embed"
 	"log/slog"
 	"net/http"
 	"time"
@@ -16,6 +17,14 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
+
+// openAPI is the OpenAPI document of the service, served at /openapi.yaml.
+//
+//go:embed openapi.yaml
+var openAPI []byte
+
+// OpenAPI returns the OpenAPI document of the main service.
+func OpenAPI() []byte { return openAPI }
 
 // Users is what the handlers need from the user registry.
 type Users interface {
@@ -157,6 +166,7 @@ func (h *Handler) routes() []route {
 		{"DELETE /admin/comments/{commentId}", h.deleteComment},
 
 		{"GET /healthz", h.health},
+		{"GET /openapi.yaml", httpx.Spec(openAPI)},
 	}
 }
 
