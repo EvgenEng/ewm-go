@@ -108,6 +108,12 @@ grep -qi '^x-request-id: smoke-1' <<<"$headers"
 headers=$(curl -fsS -D - -o /dev/null "$main/healthz")
 grep -qi '^x-request-id: [0-9a-f]\{16\}' <<<"$headers"
 
+# the services describe themselves
+for url in "$stats" "$main"; do
+  spec=$(curl -fsS "$url/openapi.yaml")
+  grep -q '^openapi: 3.0.3' <<<"$spec"
+done
+
 echo "== comments"
 expect 201 status -X POST "$main/users/$guest_id/events/1/comments" -H 'Content-Type: application/json' -d '{"message":"Отличный концерт!"}'
 expect 400 status -X POST "$main/users/$guest_id/events/1/comments" -H 'Content-Type: application/json' -d '{"message":"да"}'

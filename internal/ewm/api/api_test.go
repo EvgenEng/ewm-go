@@ -1,6 +1,7 @@
 package api_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
+	"github.com/EvgenEng/ewm-go/internal/openapitest"
 )
 
 type fakeUsers struct {
@@ -359,5 +361,46 @@ func TestHealth(t *testing.T) {
 	down := newFixture(t, fakePinger{errors.New("down")})
 	if resp := down.do(t, http.MethodGet, "/healthz", ""); resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("database down: status = %d, want 503", resp.StatusCode)
+	}
+}
+
+func TestPatternsListEveryRoute(t *testing.T) {
+	patterns := api.Patterns()
+	if len(patterns) < 30 {
+		t.Fatalf("only %d patterns: %v", len(patterns), patterns)
+	}
+	seen := map[string]bool{}
+	for _, p := range patterns {
+		if seen[p] {
+			t.Errorf("%q is registered twice", p)
+		}
+		seen[p] = true
+		if method, path, ok := strings.Cut(p, " "); !ok || method == "" || !strings.HasPrefix(path, "/") {
+			t.Errorf("%q is not of the form \"METHOD /path\"", p)
+		}
+	}
+	for _, want := range []string{"GET /events/{id}", "POST /admin/users", "GET /healthz", "GET /openapi.yaml"} {
+		if !seen[want] {
+			t.Errorf("%q is missing", want)
+		}
+	}
+}
+
+func TestOpenAPIMatchesRoutes(t *testing.T) {
+	contract := openapitest.Load(t, api.OpenAPI())
+	contract.CheckRoutes(t, api.Patterns(), []string{"GET /readyz", "GET /metrics"})
+}
+
+func TestOpenAPIIsServed(t *testing.T) {
+	resp := newFixture(t, fakePinger{}).do(t, http.MethodGet, "/openapi.yaml", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /openapi.yaml = %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/yaml") {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !bytes.Equal(body, api.OpenAPI()) {
+		t.Error("the served document differs from the embedded one")
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"testing"
 
+	"github.com/EvgenEng/ewm-go/internal/openapitest"
 	"github.com/EvgenEng/ewm-go/internal/pgdb/pgtest"
 	"github.com/EvgenEng/ewm-go/internal/stats"
 	"github.com/EvgenEng/ewm-go/internal/stats/api"
@@ -19,7 +20,9 @@ import (
 func TestEndToEnd(t *testing.T) {
 	pool := pgtest.New(t, postgres.Migrate)
 	svc := stats.NewService(postgres.New(pool))
-	srv := httptest.NewServer(api.New(svc, pool, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	contract := openapitest.Load(t, api.OpenAPI())
+	handler := api.New(svc, pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := httptest.NewServer(contract.Wrap(t, handler))
 	t.Cleanup(srv.Close)
 
 	hits := []string{

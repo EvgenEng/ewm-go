@@ -1,0 +1,257 @@
+openapi: 3.0.3
+info:
+  title: EWM statistics service
+  description: |
+    Counts the visits that the main service reports and answers how many
+    times an address was viewed. Dates and times are UTC, written as
+    `yyyy-MM-dd HH:mm:ss`.
+  version: 1.0.0
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: http://localhost:9090
+    description: Local run (docker compose)
+tags:
+  - name: Statistics
+  - name: Operations
+paths:
+  /hit:
+    post:
+      tags: [Statistics]
+      operationId: saveHit
+      summary: Record a visit
+      description: Stores the information that a user asked for the address `uri` of the application `app`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EndpointHit'
+      responses:
+        '201':
+          description: The visit is saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SavedHit'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /stats:
+    get:
+      tags: [Statistics]
+      operationId: getStats
+      summary: Count the visits
+      description: |
+        Returns the number of visits per application and address in the
+        period, the most visited address first. With `unique=true` every
+        IP address is counted once per address.
+      parameters:
+        - name: start
+          in: query
+          required: true
+          description: Start of the period, inclusive.
+          schema:
+            $ref: '#/components/schemas/DateTime'
+        - name: end
+          in: query
+          required: true
+          description: End of the period, inclusive. Must not be before `start`.
+          schema:
+            $ref: '#/components/schemas/DateTime'
+        - name: uris
+          in: query
+          required: false
+          description: Addresses to count; all of them when absent. Repeat the parameter or separate the values with commas.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items:
+              type: string
+        - name: unique
+          in: query
+          required: false
+          description: Count only visits from distinct IP addresses.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        '200':
+          description: The visit counts; an empty list when there are none.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ViewStats'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /healthz:
+    get:
+      tags: [Operations]
+      operationId: health
+      summary: Liveness and database check
+      responses:
+        '200':
+          description: The service works and the database answers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '503':
+          description: The database does not answer.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /readyz:
+    get:
+      tags: [Operations]
+      operationId: ready
+      summary: Readiness
+      description: Fails while the service shuts down or the database is unavailable, so a balancer stops sending requests.
+      responses:
+        '200':
+          description: Ready to serve.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Status'
+        '503':
+          description: Not ready.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+  /metrics:
+    get:
+      tags: [Operations]
+      operationId: metrics
+      summary: Prometheus metrics
+      responses:
+        '200':
+          description: Metrics in the Prometheus text format.
+          content:
+            text/plain:
+              schema:
+                type: string
+  /openapi.yaml:
+    get:
+      tags: [Operations]
+      operationId: openapi
+      summary: This document
+      responses:
+        '200':
+          description: The OpenAPI document.
+          content:
+            application/yaml:
+              schema:
+                type: string
+components:
+  schemas:
+    DateTime:
+      type: string
+      description: UTC date and time, `yyyy-MM-dd HH:mm:ss`.
+      pattern: '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$'
+      example: '2026-12-21 10:30:00'
+    EndpointHit:
+      type: object
+      required: [app, uri, ip, timestamp]
+      additionalProperties: false
+      properties:
+        app:
+          type: string
+          description: The application that reports the visit.
+          maxLength: 100
+          example: ewm-main-service
+        uri:
+          type: string
+          description: The address that was asked for.
+          maxLength: 300
+          example: /events/1
+        ip:
+          type: string
+          description: IPv4 or IPv6 address of the user.
+          example: 192.168.1.1
+        timestamp:
+          $ref: '#/components/schemas/DateTime'
+    SavedHit:
+      type: object
+      description: The saved visit.
+      required: [id, app, uri, ip, timestamp]
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        app:
+          type: string
+          example: ewm-main-service
+        uri:
+          type: string
+          example: /events/1
+        ip:
+          type: string
+          example: 192.168.1.1
+        timestamp:
+          $ref: '#/components/schemas/DateTime'
+    ViewStats:
+      type: object
+      required: [app, uri, hits]
+      properties:
+        app:
+          type: string
+          example: ewm-main-service
+        uri:
+          type: string
+          example: /events/1
+        hits:
+          type: integer
+          format: int64
+          example: 6
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          example: ok
+    ApiError:
+      type: object
+      description: The error body of every service.
+      required: [status, reason, message, timestamp]
+      properties:
+        errors:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          description: The HTTP status name.
+          example: BAD_REQUEST
+        reason:
+          type: string
+          example: Incorrectly made request.
+        message:
+          type: string
+          example: 'start: must have the format "yyyy-MM-dd HH:mm:ss"'
+        timestamp:
+          $ref: '#/components/schemas/DateTime'
+  responses:
+    BadRequest:
+      description: The request is incorrect.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Internal:
+      description: Unexpected error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'

@@ -3,6 +3,7 @@ package api
 
 import (
 	"context"
+	_ "embed"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -13,6 +14,14 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 	"github.com/EvgenEng/ewm-go/internal/stats"
 )
+
+// openAPI is the OpenAPI document of the service, served at /openapi.yaml.
+//
+//go:embed openapi.yaml
+var openAPI []byte
+
+// OpenAPI returns the OpenAPI document of the statistics service.
+func OpenAPI() []byte { return openAPI }
 
 // Service is what the handlers need from the domain.
 type Service interface {
@@ -37,11 +46,37 @@ func New(svc Service, db Pinger, log *slog.Logger) http.Handler {
 	h := &Handler{svc: svc, db: db, log: log}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /hit", h.hit)
-	mux.HandleFunc("GET /stats", h.stats)
-	mux.HandleFunc("GET /healthz", h.health)
+	for _, r := range h.routes() {
+		mux.HandleFunc(r.pattern, r.handler)
+	}
 
 	return httpx.Chain(mux, httpx.Recover(log), httpx.AccessLog(log))
+}
+
+// route is a pattern of the standard router, "METHOD /path", and its handler.
+type route struct {
+	pattern string
+	handler http.HandlerFunc
+}
+
+func (h *Handler) routes() []route {
+	return []route{
+		{"POST /hit", h.hit},
+		{"GET /stats", h.stats},
+		{"GET /healthz", h.health},
+		{"GET /openapi.yaml", httpx.Spec(openAPI)},
+	}
+}
+
+// Patterns returns the route patterns of the statistics service, such as
+// "GET /stats". The OpenAPI document is checked against this list.
+func Patterns() []string {
+	routes := (&Handler{}).routes()
+	patterns := make([]string, len(routes))
+	for i, r := range routes {
+		patterns[i] = r.pattern
+	}
+	return patterns
 }
 
 type hitRequest struct {

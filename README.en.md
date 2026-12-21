@@ -73,6 +73,32 @@ balancer can notice) and `GET /metrics` (Prometheus).
   `time() - ewm_views_sync_last_success_timestamp_seconds`), plus the standard `go_*` and `process_*`.
   `/metrics` shares the API port and has no access control: restrict it at the reverse proxy.
 
+## API documentation (OpenAPI)
+
+Both services are described by an OpenAPI 3.0 document and serve it themselves:
+
+| Service | Document in the repository | Address of a running service |
+| --- | --- | --- |
+| main-service | `internal/ewm/api/openapi.yaml` | `GET http://localhost:8080/openapi.yaml` |
+| stats-service | `internal/stats/api/openapi.yaml` | `GET http://localhost:9090/openapi.yaml` |
+
+To browse it as a page with try-it-out requests, run Swagger UI (then open `http://localhost:8081`) or paste the
+file into editor.swagger.io:
+
+```
+docker run --rm -p 8081:8080 -e SWAGGER_JSON=/spec/openapi.yaml \
+  -v "$PWD/internal/ewm/api/openapi.yaml:/spec/openapi.yaml" swaggerapi/swagger-ui
+```
+
+The documents cannot drift silently, the tests see to that:
+
+- **routes**: the routes of the router and the operations of the document must be the same set. A new endpoint
+  without a description, or a description of a missing endpoint, fails the build;
+- **responses**: in the end-to-end tests (a real database and a real stats-service) every response is validated
+  against the schema of its operation, error codes and the `ApiError` body included. A renamed field or an undocumented
+  status does not pass CI;
+- the document itself is checked for validity by [kin-openapi](https://github.com/getkin/kin-openapi).
+
 ## Development
 
 Go 1.26 or newer. Integration tests need PostgreSQL and are skipped without `TEST_DATABASE_URL`

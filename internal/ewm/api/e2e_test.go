@@ -20,6 +20,7 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/ewm/request"
 	"github.com/EvgenEng/ewm-go/internal/ewm/statsclient"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
+	"github.com/EvgenEng/ewm-go/internal/openapitest"
 	"github.com/EvgenEng/ewm-go/internal/pgdb/pgtest"
 	"github.com/EvgenEng/ewm-go/internal/stats"
 	statsapi "github.com/EvgenEng/ewm-go/internal/stats/api"
@@ -53,7 +54,8 @@ func newE2E(t *testing.T) *fixture {
 		comment.NewService(postgres.NewCommentStore(pool)),
 		pool, slog.New(slog.NewTextHandler(io.Discard, nil)),
 	)
-	srv := httptest.NewServer(handler)
+	// Every response of the end-to-end tests must match the OpenAPI document.
+	srv := httptest.NewServer(openapitest.Load(t, api.OpenAPI()).Wrap(t, handler))
 	t.Cleanup(srv.Close)
 	return &fixture{srv: srv, statsURL: statsSrv.URL, syncViews: func(t *testing.T) {
 		t.Helper()
