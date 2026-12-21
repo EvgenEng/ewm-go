@@ -150,6 +150,9 @@ func TestMetricsEndpointExposesHTTPMetrics(t *testing.T) {
 		`ewm_http_requests_total{code="200",method="GET",route="GET /readyz"}`,
 		"ewm_http_request_duration_seconds_bucket",
 		"ewm_http_requests_in_flight 1", // the scrape itself
+		`ewm_db_pool_connections{state="idle"}`,
+		"ewm_db_pool_max_connections",
+		"go_goroutines",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics lacks %q", want)

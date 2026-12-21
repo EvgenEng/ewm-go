@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/EvgenEng/ewm-go/internal/config"
@@ -71,6 +72,11 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 	ready := NewReadiness(pool)
 	reg := prometheus.NewRegistry()
 	httpMetrics := metrics.NewHTTP(reg)
+	reg.MustRegister(
+		metrics.NewPoolCollector(pool),
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+	)
 	root := http.NewServeMux()
 	root.Handle("GET /readyz", ready)
 	root.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}))
