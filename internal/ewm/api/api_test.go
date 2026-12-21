@@ -389,6 +389,7 @@ func TestPatternsListEveryRoute(t *testing.T) {
 func TestOpenAPIMatchesRoutes(t *testing.T) {
 	contract := openapitest.Load(t, api.OpenAPI())
 	contract.CheckRoutes(t, api.Patterns(), []string{"GET /readyz", "GET /metrics"})
+	contract.CheckPaging(t)
 }
 
 func TestOpenAPIIsServed(t *testing.T) {

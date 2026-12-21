@@ -138,3 +138,31 @@ type recorder struct {
 func (r *recorder) Header() http.Header         { return r.header }
 func (r *recorder) WriteHeader(status int)      { r.status = status }
 func (r *recorder) Write(p []byte) (int, error) { return r.body.Write(p) }
+
+// CheckPaging fails when a list that is paged with "from" cannot also be paged
+// with a cursor, or does not say where the next cursor comes from.
+func (c *Contract) CheckPaging(t *testing.T) {
+	t.Helper()
+	for path, item := range c.doc.Paths.Map() {
+		for method, op := range item.Operations() {
+			hasQuery := func(name string) bool {
+				for _, p := range op.Parameters {
+					if p.Value != nil && p.Value.In == openapi3.ParameterInQuery && p.Value.Name == name {
+						return true
+					}
+				}
+				return false
+			}
+			if !hasQuery("from") {
+				continue
+			}
+			if !hasQuery("cursor") {
+				t.Errorf("%s %s has from but no cursor", method, path)
+			}
+			ok := op.Responses.Status(http.StatusOK)
+			if ok == nil || ok.Value == nil || ok.Value.Headers["X-Next-Cursor"] == nil {
+				t.Errorf("%s %s does not describe the X-Next-Cursor header of its 200 response", method, path)
+			}
+		}
+	}
+}
