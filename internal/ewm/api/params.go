@@ -29,7 +29,7 @@ const NextCursorHeader = "X-Next-Cursor"
 
 // queryPage reads the paging parameters of a list that is ordered as kind:
 // "size", and either "from" or "cursor".
-func queryPage(r *http.Request, kind paging.Kind) (paging.Page, error) { //nolint:unparam // the lists ordered by time and by views follow
+func queryPage(r *http.Request, kind paging.Kind) (paging.Page, error) {
 	token := r.URL.Query().Get("cursor")
 	if token == "" {
 		return queryOffsetPage(r)

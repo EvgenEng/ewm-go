@@ -46,12 +46,12 @@ func TestBadCursorsAreRefused(t *testing.T) {
 	f := newFixture(t, fakePinger{})
 	id := paging.Cursor{Kind: paging.ByID, ID: 3}.Encode()
 	for name, path := range map[string]string{
-		"garbage":          "/admin/users?cursor=zzz",
-		"with from":        "/admin/users?from=1&cursor=" + id,
-		"foreign list":     "/admin/users?cursor=" + url.QueryEscape(paging.Cursor{Kind: paging.ByDate, ID: 3}.Encode()),
-		"size too big":     "/admin/users?size=5000&cursor=" + id,
-		"list without any": "/events?cursor=" + id,
-		"comments":         "/admin/comments?cursor=" + id,
+		"garbage":                    "/admin/users?cursor=zzz",
+		"with from":                  "/admin/users?from=1&cursor=" + id,
+		"foreign list":               "/admin/users?cursor=" + url.QueryEscape(paging.Cursor{Kind: paging.ByDate, ID: 3}.Encode()),
+		"size too big":               "/admin/users?size=5000&cursor=" + id,
+		"list without any":           "/events?cursor=" + id,
+		"comments with an id cursor": "/admin/comments?cursor=" + id,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if resp := f.do(t, http.MethodGet, path, ""); resp.StatusCode != http.StatusBadRequest {
@@ -114,5 +114,21 @@ func TestEndToEndCursorPaging(t *testing.T) {
 	list := f.do(t, http.MethodGet, "/admin/users?from=3&size=5", "")
 	if got := decode[[]map[string]any](t, list); len(got) != 2 {
 		t.Errorf("from=3 returned %d users, want 2", len(got))
+	}
+}
+
+func TestCommentListsContinueByTimeAndID(t *testing.T) {
+	f := newFixture(t, fakePinger{})
+	resp := f.do(t, http.MethodGet, "/events/4/comments?size=1", "")
+	token := resp.Header.Get(api.NextCursorHeader)
+	c, err := paging.Decode(token, paging.ByCreated)
+	if err != nil || c.ID != sampleComment().ID || !c.At.Equal(sampleComment().Created) {
+		t.Fatalf("cursor = %+v, %v", c, err)
+	}
+	if resp := f.do(t, http.MethodGet, "/events/4/comments?size=1&cursor="+token, ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+	if after := f.comments.page.After; after == nil || *after != c {
+		t.Errorf("service saw %+v, want %+v", after, c)
 	}
 }

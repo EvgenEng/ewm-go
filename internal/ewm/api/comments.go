@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/comment"
+	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
 )
 
@@ -26,11 +27,14 @@ func toCommentJSON(c comment.Comment) commentJSON {
 	}
 }
 
-func writeComments(w http.ResponseWriter, r *http.Request, comments []comment.Comment) {
+func writeComments(w http.ResponseWriter, r *http.Request, page paging.Page, comments []comment.Comment) {
 	out := make([]commentJSON, len(comments))
 	for i, c := range comments {
 		out[i] = toCommentJSON(c)
 	}
+	setNextCursor(w, page, comments, func(c comment.Comment) paging.Cursor {
+		return paging.Cursor{Kind: paging.ByCreated, ID: c.ID, At: c.Created}
+	})
 	httpx.WriteJSON(w, r, http.StatusOK, out)
 }
 
@@ -122,7 +126,7 @@ func (h *Handler) listUserComments(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	page, err := queryOffsetPage(r)
+	page, err := queryPage(r, paging.ByCreated)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
@@ -132,7 +136,7 @@ func (h *Handler) listUserComments(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	writeComments(w, r, comments)
+	writeComments(w, r, page, comments)
 }
 
 func (h *Handler) listEventComments(w http.ResponseWriter, r *http.Request) {
@@ -146,7 +150,7 @@ func (h *Handler) listEventComments(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	page, err := queryOffsetPage(r)
+	page, err := queryPage(r, paging.ByCreated)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
@@ -156,7 +160,7 @@ func (h *Handler) listEventComments(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	writeComments(w, r, comments)
+	writeComments(w, r, page, comments)
 }
 
 func (h *Handler) searchComments(w http.ResponseWriter, r *http.Request) {
@@ -173,7 +177,7 @@ func (h *Handler) searchComments(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	page, err := queryOffsetPage(r)
+	page, err := queryPage(r, paging.ByCreated)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
@@ -183,7 +187,7 @@ func (h *Handler) searchComments(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	writeComments(w, r, comments)
+	writeComments(w, r, page, comments)
 }
 
 func userAndCommentIDs(r *http.Request) (userID, commentID int64, err error) {

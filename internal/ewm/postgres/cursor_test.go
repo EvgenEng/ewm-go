@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
+	"github.com/EvgenEng/ewm-go/internal/ewm/comment"
 	"github.com/EvgenEng/ewm-go/internal/ewm/compilation"
 	"github.com/EvgenEng/ewm-go/internal/ewm/event"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
@@ -164,4 +165,37 @@ func mapSlice[T, R any](in []T, f func(T) R) []R {
 		out[i] = f(v)
 	}
 	return out
+}
+
+// Comments are ordered by the time they were made, then by ID, and several
+// comments may share a moment: the cursor must not skip or repeat them.
+func TestCommentCursorWithEqualTimes(t *testing.T) {
+	ctx := context.Background()
+	f := newEventFixture(t)
+	s := postgres.NewCommentStore(f.pool)
+	e := f.newEvent("Концерт", eventDate)
+	e.State, e.PublishedOn = event.Published, eventDate.Add(-time.Hour)
+	pub, err := f.events.Add(ctx, e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want []int64
+	for i := range 9 {
+		// three moments, three comments in each
+		at := eventDate.Add(time.Duration(i/3) * time.Minute).Add(123456 * time.Microsecond)
+		c, err := s.Add(ctx, comment.Comment{Event: pub.ID, Author: comment.Author{ID: f.author.ID}, Message: fmt.Sprintf("комментарий %d", i), Created: at})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, c.ID)
+	}
+	for _, size := range []int{1, 2, 4} {
+		all := walk(t, size, func(p paging.Page) ([]comment.Comment, error) { return s.List(ctx, comment.Filter{}, p) },
+			func(c comment.Comment) paging.Cursor {
+				return paging.Cursor{Kind: paging.ByCreated, ID: c.ID, At: c.Created}
+			})
+		if got := mapSlice(all, func(c comment.Comment) int64 { return c.ID }); !slices.Equal(got, want) {
+			t.Errorf("size %d: walk = %v, want %v", size, got, want)
+		}
+	}
 }

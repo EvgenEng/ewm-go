@@ -134,13 +134,15 @@ WHERE ($1::bigint[] IS NULL OR m.author_id = ANY($1))
   AND ($2::bigint[] IS NULL OR m.event_id = ANY($2))
   AND ($3::timestamptz IS NULL OR m.created >= $3)
   AND ($4::timestamptz IS NULL OR m.created <= $4)
+  AND ($7::timestamptz IS NULL OR (m.created, m.id) > ($7, $8::bigint))
 ORDER BY m.created, m.id
 LIMIT $5 OFFSET $6`
 
 // List returns the comments that match f, oldest first.
 func (s *CommentStore) List(ctx context.Context, f comment.Filter, page paging.Page) ([]comment.Comment, error) {
 	rows, err := s.pool.Query(ctx, searchComments,
-		idList(f.Authors), idList(f.Events), f.RangeStart, f.RangeEnd, page.Size, page.From)
+		idList(f.Authors), idList(f.Events), f.RangeStart, f.RangeEnd, page.Size, page.From,
+		page.AfterAt(), page.AfterID())
 	if err != nil {
 		return nil, fmt.Errorf("query comments: %w", err)
 	}
