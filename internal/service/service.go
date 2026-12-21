@@ -65,8 +65,12 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 	if err != nil {
 		return err
 	}
+	ready := NewReadiness(pool)
+	root := http.NewServeMux()
+	root.Handle("GET /readyz", ready)
+	root.Handle("/", handler)
 	// Outermost, so that everything inside, access log included, sees the id.
-	handler = httpx.Chain(handler, httpx.RequestID())
+	handler = httpx.Chain(root, httpx.RequestID())
 	var workers []Worker
 	if spec.Workers != nil {
 		if workers, err = spec.Workers(pool, log); err != nil {
@@ -94,7 +98,9 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 	for _, w := range workers {
 		wg.Go(func() { w(workCtx) })
 	}
-	err = httpx.Serve(ctx, srv, ln, cfg.ShutdownTimeout)
+	serveCtx, release := ready.stopAfter(ctx, cfg.ShutdownDelay)
+	defer release()
+	err = httpx.Serve(serveCtx, srv, ln, cfg.ShutdownTimeout)
 	stopWorkers()
 	wg.Wait()
 	return err

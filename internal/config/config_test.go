@@ -36,11 +36,12 @@ func TestLoadOverrides(t *testing.T) {
 		"LOG_LEVEL":        "debug",
 		"LOG_FORMAT":       "JSON",
 		"SHUTDOWN_TIMEOUT": "3s",
+		"SHUTDOWN_DELAY":   "5s",
 	}), ":8080")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Addr != "127.0.0.1:8081" || cfg.LogLevel != slog.LevelDebug || !cfg.JSONLogs || cfg.ShutdownTimeout != 3*time.Second {
+	if cfg.Addr != "127.0.0.1:8081" || cfg.LogLevel != slog.LevelDebug || !cfg.JSONLogs || cfg.ShutdownTimeout != 3*time.Second || cfg.ShutdownDelay != 5*time.Second {
 		t.Errorf("got %+v", cfg)
 	}
 }
@@ -56,6 +57,8 @@ func TestLoadErrors(t *testing.T) {
 		{"bad format", map[string]string{"DATABASE_URL": "x", "LOG_FORMAT": "xml"}, "LOG_FORMAT"},
 		{"bad timeout", map[string]string{"DATABASE_URL": "x", "SHUTDOWN_TIMEOUT": "soon"}, "SHUTDOWN_TIMEOUT"},
 		{"zero timeout", map[string]string{"DATABASE_URL": "x", "SHUTDOWN_TIMEOUT": "0s"}, "SHUTDOWN_TIMEOUT"},
+		{"bad delay", map[string]string{"DATABASE_URL": "x", "SHUTDOWN_DELAY": "later"}, "SHUTDOWN_DELAY"},
+		{"negative delay", map[string]string{"DATABASE_URL": "x", "SHUTDOWN_DELAY": "-1s"}, "SHUTDOWN_DELAY"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

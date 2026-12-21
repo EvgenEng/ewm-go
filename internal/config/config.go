@@ -20,6 +20,9 @@ type Config struct {
 	LogLevel        slog.Level
 	JSONLogs        bool
 	ShutdownTimeout time.Duration
+	// ShutdownDelay is how long the service keeps serving after /readyz has
+	// started to fail, so that a load balancer can take it out of rotation.
+	ShutdownDelay time.Duration
 }
 
 // Load reads the configuration through getenv. defaultAddr is the listen
@@ -52,6 +55,13 @@ func Load(getenv func(string) string, defaultAddr string) (Config, error) {
 			return Config{}, fmt.Errorf("SHUTDOWN_TIMEOUT: %q is not a positive duration", raw)
 		}
 		cfg.ShutdownTimeout = d
+	}
+	if raw := getenv("SHUTDOWN_DELAY"); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d < 0 {
+			return Config{}, fmt.Errorf("SHUTDOWN_DELAY: %q is not a duration of zero or more", raw)
+		}
+		cfg.ShutdownDelay = d
 	}
 	return cfg, nil
 }
