@@ -199,3 +199,45 @@ func TestCommentCursorWithEqualTimes(t *testing.T) {
 		}
 	}
 }
+
+// Events are listed by date or by views, and both keys repeat: the walk must
+// give every event once, in the order of a single big page.
+func TestPublicEventCursors(t *testing.T) {
+	ctx := context.Background()
+	f := newEventFixture(t)
+	views := map[int64]int64{}
+	for i := range 12 {
+		e := f.newEvent(fmt.Sprintf("событие %d", i), eventDate.AddDate(0, 0, i/4)) // four events a day
+		e.State, e.PublishedOn = event.Published, eventDate.Add(-time.Hour)
+		saved, err := f.events.Add(ctx, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		views[saved.ID] = int64(i % 3 * 10) // three values of views
+	}
+	if _, err := f.events.SetViews(ctx, views); err != nil {
+		t.Fatal(err)
+	}
+	idOf := func(e event.Event) int64 { return e.ID }
+
+	for _, tt := range []struct {
+		sort event.Sort
+		kind paging.Kind
+	}{{event.ByEventDate, paging.ByDate}, {event.ByViews, paging.ByViews}} {
+		whole, err := f.events.SearchPublic(ctx, event.PublicFilter{}, tt.sort, paging.Page{Size: 100})
+		if err != nil || len(whole) != 12 {
+			t.Fatalf("%s: %d events, %v", tt.kind, len(whole), err)
+		}
+		want := mapSlice(whole, idOf)
+		for _, size := range []int{1, 5, 12} {
+			got := walk(t, size, func(p paging.Page) ([]event.Event, error) {
+				return f.events.SearchPublic(ctx, event.PublicFilter{}, tt.sort, p)
+			}, func(e event.Event) paging.Cursor {
+				return paging.Cursor{Kind: tt.kind, ID: e.ID, At: e.EventDate, Views: e.Views}
+			})
+			if ids := mapSlice(got, idOf); !slices.Equal(ids, want) {
+				t.Errorf("%s, size %d: walk = %v, want %v", tt.kind, size, ids, want)
+			}
+		}
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/EvgenEng/ewm-go/internal/ewm/api"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
@@ -130,5 +131,29 @@ func TestCommentListsContinueByTimeAndID(t *testing.T) {
 	}
 	if after := f.comments.page.After; after == nil || *after != c {
 		t.Errorf("service saw %+v, want %+v", after, c)
+	}
+}
+
+func TestPublicEventCursorFollowsTheSort(t *testing.T) {
+	f := newFixture(t, fakePinger{})
+	for sortName, kind := range map[string]paging.Kind{"": paging.ByDate, "EVENT_DATE": paging.ByDate, "VIEWS": paging.ByViews} {
+		path := "/events?size=1&sort=" + sortName
+		resp := f.do(t, http.MethodGet, path, "")
+		c, err := paging.Decode(resp.Header.Get(api.NextCursorHeader), kind)
+		if err != nil || c.ID != 3 || c.At.IsZero() || (kind == paging.ByViews && c.Views != 4) {
+			t.Fatalf("sort %q: cursor = %+v, %v", sortName, c, err)
+		}
+		// the token continues the same list...
+		if resp := f.do(t, http.MethodGet, path+"&cursor="+resp.Header.Get(api.NextCursorHeader), ""); resp.StatusCode != http.StatusOK {
+			t.Errorf("sort %q: continuing = %d", sortName, resp.StatusCode)
+		}
+		if after := f.events.page.After; after == nil || *after != c {
+			t.Errorf("sort %q: service saw %+v, want %+v", sortName, after, c)
+		}
+	}
+	// ...and only that one
+	token := paging.Cursor{Kind: paging.ByDate, ID: 3, At: time.Unix(0, 0)}.Encode()
+	if resp := f.do(t, http.MethodGet, "/events?sort=VIEWS&cursor="+token, ""); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("a date cursor in a views list = %d, want 400", resp.StatusCode)
 	}
 }

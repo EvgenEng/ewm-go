@@ -22,46 +22,33 @@ func pathID(r *http.Request, name string) (int64, error) {
 	return id, nil
 }
 
-// NextCursorHeader carries the token of the next page of a list that is read
-// with a cursor. A page with fewer items than asked for is the last one, and
-// the header is absent.
+// NextCursorHeader carries the token of the next page of a list. A page with
+// fewer items than asked for is the last one, and the header is absent.
 const NextCursorHeader = "X-Next-Cursor"
 
 // queryPage reads the paging parameters of a list that is ordered as kind:
 // "size", and either "from" or "cursor".
 func queryPage(r *http.Request, kind paging.Kind) (paging.Page, error) {
-	token := r.URL.Query().Get("cursor")
-	if token == "" {
-		return queryOffsetPage(r)
-	}
-	if r.URL.Query().Has("from") {
-		return paging.Page{}, apperr.New(apperr.Invalid, "cursor: cannot be combined with from")
-	}
 	size, err := queryInt(r, "size", paging.DefaultSize)
 	if err != nil {
 		return paging.Page{}, err
 	}
-	after, err := paging.Decode(token, kind)
+	query := r.URL.Query()
+	if !query.Has("cursor") {
+		from, err := queryInt(r, "from", 0)
+		if err != nil {
+			return paging.Page{}, err
+		}
+		return paging.New(from, size)
+	}
+	if query.Has("from") {
+		return paging.Page{}, apperr.New(apperr.Invalid, "cursor: cannot be combined with from")
+	}
+	after, err := paging.Decode(query.Get("cursor"), kind)
 	if err != nil {
 		return paging.Page{}, err
 	}
 	return paging.After(after, size)
-}
-
-// queryOffsetPage reads "from" and "size" of a list that has no cursors.
-func queryOffsetPage(r *http.Request) (paging.Page, error) {
-	if r.URL.Query().Has("cursor") {
-		return paging.Page{}, apperr.New(apperr.Invalid, "cursor: is not supported by this list")
-	}
-	from, err := queryInt(r, "from", 0)
-	if err != nil {
-		return paging.Page{}, err
-	}
-	size, err := queryInt(r, "size", paging.DefaultSize)
-	if err != nil {
-		return paging.Page{}, err
-	}
-	return paging.New(from, size)
 }
 
 func idCursor(id int64) paging.Cursor { return paging.Cursor{Kind: paging.ByID, ID: id} }

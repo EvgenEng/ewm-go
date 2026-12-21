@@ -382,7 +382,11 @@ func (h *Handler) searchPublicEvents(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	page, err := queryOffsetPage(r)
+	kind := paging.ByDate
+	if sortBy == event.ByViews {
+		kind = paging.ByViews
+	}
+	page, err := queryPage(r, kind)
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return
@@ -396,6 +400,9 @@ func (h *Handler) searchPublicEvents(w http.ResponseWriter, r *http.Request) {
 	for i, e := range events {
 		out[i] = toEventShort(e)
 	}
+	setNextCursor(w, page, events, func(e event.Event) paging.Cursor {
+		return paging.Cursor{Kind: kind, ID: e.ID, At: e.EventDate, Views: e.Views}
+	})
 	httpx.WriteJSON(w, r, http.StatusOK, out)
 }
 

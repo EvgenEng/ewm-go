@@ -238,14 +238,23 @@ WHERE e.state = 'PUBLISHED'
         SELECT count(*) FROM requests c WHERE c.event_id = e.id AND c.status = 'CONFIRMED'))
 `
 
-// The two orders are fixed fragments, never built from input.
+// The two orders are fixed fragments, never built from input. Each starts with
+// the condition that continues the list after a cursor, written as a row
+// comparison over the sort key, so that events with equal keys are neither
+// skipped nor repeated.
 const (
-	orderByDate  = `ORDER BY e.event_date, e.id LIMIT $6 OFFSET $7`
-	orderByViews = `ORDER BY e.views DESC, e.event_date, e.id LIMIT $6 OFFSET $7`
+	orderByDate = `
+  AND ($9::timestamptz IS NULL OR (e.event_date, e.id) > ($9, $10::bigint))
+ORDER BY e.event_date, e.id LIMIT $6 OFFSET $7`
+	orderByViews = `
+  AND ($9::timestamptz IS NULL OR e.views < $11::bigint
+       OR (e.views = $11::bigint AND (e.event_date, e.id) > ($9, $10::bigint)))
+ORDER BY e.views DESC, e.event_date, e.id LIMIT $6 OFFSET $7`
 )
 
 // SearchPublic returns a window of the published events that match f: soonest
-// first, or the most viewed first.
+// first, or the most viewed first. A page that starts after a cursor continues
+// the same order after that event.
 //
 // With f.OnlyAvailable, events whose places are all taken are left out.
 func (s *EventStore) SearchPublic(ctx context.Context, f event.PublicFilter, sortBy event.Sort, page paging.Page) ([]event.Event, error) {
@@ -254,12 +263,16 @@ func (s *EventStore) SearchPublic(ctx context.Context, f event.PublicFilter, sor
 		p := likePattern(f.Text)
 		pattern = &p
 	}
+	args := []any{
+		pattern, idList(f.Categories), f.Paid, f.RangeStart, f.RangeEnd, page.Size, page.From, f.OnlyAvailable,
+		page.AfterAt(), page.AfterID(),
+	}
 	query := searchPublicEvents + orderByDate
 	if sortBy == event.ByViews {
 		query = searchPublicEvents + orderByViews
+		args = append(args, page.AfterViews())
 	}
-	rows, err := s.pool.Query(ctx, query,
-		pattern, idList(f.Categories), f.Paid, f.RangeStart, f.RangeEnd, page.Size, page.From, f.OnlyAvailable)
+	rows, err := s.pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query events: %w", err)
 	}
