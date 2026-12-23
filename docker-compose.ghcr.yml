@@ -55,6 +55,11 @@ services:
     environment:
       DATABASE_URL: postgres://postgres:${MAIN_DB_PASSWORD:-postgres}@main-db:5432/ewm_main?sslmode=disable
       STATS_SERVICE_URL: http://stats-service:9090
+      AUTH_ENABLED: ${AUTH_ENABLED:-false}
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_TTL: ${JWT_TTL:-}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       LOG_FORMAT: json
     ports:
       - "8080:8080"
