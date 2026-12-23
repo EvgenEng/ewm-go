@@ -21,6 +21,10 @@ const (
 	// Conflict: the request is valid but contradicts the current state, for
 	// example a duplicate or an object that other objects still refer to.
 	Conflict
+	// Unauthorized: the request has no valid credentials.
+	Unauthorized
+	// Forbidden: the caller is known but may not do this.
+	Forbidden
 )
 
 func (k Kind) String() string {
@@ -31,6 +35,10 @@ func (k Kind) String() string {
 		return "not found"
 	case Conflict:
 		return "conflict"
+	case Unauthorized:
+		return "unauthorized"
+	case Forbidden:
+		return "forbidden"
 	default:
 		return "unknown"
 	}

@@ -196,6 +196,8 @@ func TestFail(t *testing.T) {
 		{"invalid", apperr.New(apperr.Invalid, "name: too short"), http.StatusBadRequest, "name: too short"},
 		{"not found", fmt.Errorf("get: %w", apperr.New(apperr.NotFound, "no such user")), http.StatusNotFound, "no such user"},
 		{"conflict", apperr.New(apperr.Conflict, "email taken"), http.StatusConflict, "email taken"},
+		{"unauthorized", apperr.New(apperr.Unauthorized, "token has expired"), http.StatusUnauthorized, "token has expired"},
+		{"forbidden", apperr.New(apperr.Forbidden, "not your resource"), http.StatusForbidden, "not your resource"},
 		{"unclassified", errors.New("dial tcp 10.0.0.5:5432: refused"), http.StatusInternalServerError, "internal server error"},
 	}
 	for _, tt := range tests {
@@ -208,6 +210,9 @@ func TestFail(t *testing.T) {
 			}
 			if !strings.Contains(rec.Body.String(), tt.wantBody) {
 				t.Errorf("body %s lacks %q", rec.Body, tt.wantBody)
+			}
+			if tt.wantStatus == http.StatusUnauthorized && !strings.HasPrefix(rec.Header().Get("WWW-Authenticate"), "Bearer") {
+				t.Errorf("a 401 must say how to authenticate, got %q", rec.Header().Get("WWW-Authenticate"))
 			}
 			if strings.Contains(rec.Body.String(), "10.0.0.5") {
 				t.Errorf("internal detail leaked: %s", rec.Body)
