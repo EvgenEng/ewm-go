@@ -166,3 +166,32 @@ func (c *Contract) CheckPaging(t *testing.T) {
 		}
 	}
 }
+
+// RequiresAuth reports whether the document asks for credentials on the
+// operation, given as "METHOD /path/{param}". It fails the test if the
+// operation is not documented.
+func (c *Contract) RequiresAuth(t *testing.T, operation string) bool {
+	t.Helper()
+	method, path, _ := strings.Cut(operation, " ")
+	item := c.doc.Paths.Find(path)
+	if item == nil || item.GetOperation(method) == nil {
+		t.Fatalf("%s is not documented", operation)
+	}
+	security := c.doc.Security
+	if op := item.GetOperation(method); op.Security != nil {
+		security = *op.Security
+	}
+	return len(security) > 0
+}
+
+// HasResponse reports whether the operation, given as "METHOD /path/{param}",
+// documents a response with the status code.
+func (c *Contract) HasResponse(t *testing.T, operation string, code int) bool {
+	t.Helper()
+	method, path, _ := strings.Cut(operation, " ")
+	item := c.doc.Paths.Find(path)
+	if item == nil || item.GetOperation(method) == nil {
+		t.Fatalf("%s is not documented", operation)
+	}
+	return item.GetOperation(method).Responses.Status(code) != nil
+}

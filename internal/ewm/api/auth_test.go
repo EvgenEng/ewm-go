@@ -11,6 +11,7 @@ import (
 	"github.com/EvgenEng/ewm-go/internal/ewm/api"
 	"github.com/EvgenEng/ewm-go/internal/ewm/auth"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
+	"github.com/EvgenEng/ewm-go/internal/openapitest"
 )
 
 // fakeAuth knows three tokens: "admin", "user7" (the user 7) and "expired".
@@ -213,5 +214,28 @@ func TestAdminCreatesAUserWithAPassword(t *testing.T) {
 	resp = f.doAs(t, "admin", http.MethodPost, "/admin/users", `{"name":"Иван Петров","email":"ivan@example.com"}`)
 	if resp.StatusCode != http.StatusCreated || fa.password != "" || f.users.created[1] != "ivan@example.com" {
 		t.Errorf("without a password: %d, auth saw %q, users saw %v", resp.StatusCode, fa.password, f.users.created)
+	}
+}
+
+// The document must say what the code does: an operation asks for a token
+// exactly when the router refuses a call without one, and then it documents
+// both refusals.
+func TestOpenAPISecurityMatchesTheGuard(t *testing.T) {
+	contract := openapitest.Load(t, api.OpenAPI())
+	f := newFixture(t, fakePinger{}, api.WithAuth(&fakeAuth{}))
+	for _, pattern := range api.Patterns() {
+		method, path := concrete(pattern)
+		resp := f.doAs(t, "", method, path, "")
+		_ = resp.Body.Close()
+		guarded := resp.StatusCode == http.StatusUnauthorized
+
+		if got := contract.RequiresAuth(t, pattern); got != guarded && pattern != "POST /auth/login" {
+			t.Errorf("%s: the document says security = %v, the router says %v", pattern, got, guarded)
+		}
+		for _, code := range []int{http.StatusUnauthorized, http.StatusForbidden} {
+			if guarded && !contract.HasResponse(t, pattern, code) {
+				t.Errorf("%s: the response %d is not documented", pattern, code)
+			}
+		}
 	}
 }
