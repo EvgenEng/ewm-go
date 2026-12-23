@@ -62,6 +62,19 @@ func newSpec(getenv func(string) string) service.Spec {
 			} else {
 				log.Warn("STATS_SERVICE_URL is not set: visits are not counted and views are always 0")
 			}
+			setup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			authSvc, err := newAuth(setup, getenv, postgres.NewAuthStore(pool), log)
+			if err != nil {
+				return nil, err
+			}
+			var apiOpts []api.Option
+			if authSvc != nil {
+				apiOpts = append(apiOpts, api.WithAuth(authSvc))
+				log.Info("authentication is on")
+			} else {
+				log.Warn("AUTH_ENABLED is not true: every endpoint is open to everyone")
+			}
 			return api.New(
 				user.NewService(postgres.NewUserStore(pool)),
 				category.NewService(postgres.NewCategoryStore(pool)),
@@ -69,7 +82,7 @@ func newSpec(getenv func(string) string) service.Spec {
 				request.NewService(postgres.NewRequestStore(pool)),
 				compilation.NewService(postgres.NewCompilationStore(pool)),
 				comment.NewService(postgres.NewCommentStore(pool)),
-				pool, log,
+				pool, log, apiOpts...,
 			), nil
 		},
 		// Views are copied from stats-service into the events' table, so that
