@@ -12,6 +12,8 @@ const (
 	reasonInvalid  = "Incorrectly made request."
 	reasonNotFound = "The required object was not found."
 	reasonConflict = "Integrity constraint has been violated."
+	reasonUnauth   = "Authentication is required."
+	reasonForbid   = "For the requested operation the conditions are not met."
 	reasonInternal = "Unexpected error."
 )
 
@@ -34,5 +36,10 @@ func Fail(log *slog.Logger, w http.ResponseWriter, r *http.Request, err error) {
 		WriteError(w, r, http.StatusNotFound, reasonNotFound, msg)
 	case apperr.Conflict:
 		WriteError(w, r, http.StatusConflict, reasonConflict, msg)
+	case apperr.Unauthorized:
+		w.Header().Set("WWW-Authenticate", `Bearer realm="ewm"`)
+		WriteError(w, r, http.StatusUnauthorized, reasonUnauth, msg)
+	case apperr.Forbidden:
+		WriteError(w, r, http.StatusForbidden, reasonForbid, msg)
 	}
 }

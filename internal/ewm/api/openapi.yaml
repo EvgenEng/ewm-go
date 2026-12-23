@@ -6,6 +6,12 @@ info:
     categories, events with moderation, participation requests, compilations
     and comments.
 
+    With `AUTH_ENABLED=true` the endpoints under `/admin` need the token of an
+    administrator and those under `/users/{userId}` the token of that user or
+    of an administrator; the rest is open. Log in with `POST /auth/login` and
+    send `Authorization: Bearer <token>`. A token cannot be revoked before it
+    expires.
+
     Dates and times are UTC and written as `yyyy-MM-dd HH:mm:ss`; the creation
     time of a participation request is `yyyy-MM-ddTHH:mm:ss.SSS`.
 
@@ -21,7 +27,7 @@ info:
     missing object is 404, a request that breaks a rule of the domain is 409,
     anything unexpected is 500. Every response carries `X-Request-Id`, which a
     client may send to follow a request through the logs.
-  version: 1.4.0
+  version: 1.5.0
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
@@ -29,6 +35,7 @@ servers:
   - url: http://localhost:8080
     description: Local run (docker compose)
 tags:
+  - name: Authentication
   - name: Admin, users
   - name: Admin, categories
   - name: Public, categories
@@ -43,8 +50,71 @@ tags:
   - name: Admin, comments
   - name: Operations
 paths:
+  /auth/register:
+    post:
+      security: []
+      tags: [Authentication]
+      operationId: register
+      summary: Register
+      description: |
+        Creates a user with a password and the role USER. Needs authentication
+        to be turned on (`AUTH_ENABLED=true`); otherwise 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Registration'
+      responses:
+        '201':
+          description: The user is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /auth/login:
+    post:
+      security: []
+      tags: [Authentication]
+      operationId: login
+      summary: Log in
+      description: |
+        Exchanges the email and the password for a token. Send it as
+        `Authorization: Bearer <token>`. A token cannot be revoked before it
+        expires. Needs authentication to be turned on; otherwise 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
+      responses:
+        '200':
+          description: The token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
   /admin/users:
     post:
+      security:
+        - bearerAuth: []
       tags: [Admin, users]
       operationId: createUser
       summary: Add a user
@@ -63,11 +133,17 @@ paths:
                 $ref: '#/components/schemas/User'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/Internal'
     get:
+      security:
+        - bearerAuth: []
       tags: [Admin, users]
       operationId: getUsers
       summary: List users
@@ -101,10 +177,16 @@ paths:
                   $ref: '#/components/schemas/User'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/Internal'
   /admin/users/{userId}:
     delete:
+      security:
+        - bearerAuth: []
       tags: [Admin, users]
       operationId: deleteUser
       summary: Delete a user
@@ -115,6 +197,10 @@ paths:
           description: The user is deleted.
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -123,6 +209,8 @@ paths:
           $ref: '#/components/responses/Internal'
   /admin/categories:
     post:
+      security:
+        - bearerAuth: []
       tags: [Admin, categories]
       operationId: createCategory
       summary: Add a category
@@ -141,12 +229,18 @@ paths:
                 $ref: '#/components/schemas/Category'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/Internal'
   /admin/categories/{catId}:
     patch:
+      security:
+        - bearerAuth: []
       tags: [Admin, categories]
       operationId: renameCategory
       summary: Rename a category
@@ -167,6 +261,10 @@ paths:
                 $ref: '#/components/schemas/Category'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -174,6 +272,8 @@ paths:
         '500':
           $ref: '#/components/responses/Internal'
     delete:
+      security:
+        - bearerAuth: []
       tags: [Admin, categories]
       operationId: deleteCategory
       summary: Delete a category
@@ -185,6 +285,10 @@ paths:
           description: The category is deleted.
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -193,6 +297,7 @@ paths:
           $ref: '#/components/responses/Internal'
   /categories:
     get:
+      security: []
       tags: [Public, categories]
       operationId: getCategories
       summary: List categories
@@ -218,6 +323,7 @@ paths:
           $ref: '#/components/responses/Internal'
   /categories/{catId}:
     get:
+      security: []
       tags: [Public, categories]
       operationId: getCategory
       summary: Get a category
@@ -238,6 +344,8 @@ paths:
           $ref: '#/components/responses/Internal'
   /users/{userId}/events:
     post:
+      security:
+        - bearerAuth: []
       tags: [Private, events]
       operationId: createEvent
       summary: Add an event
@@ -259,6 +367,10 @@ paths:
                 $ref: '#/components/schemas/EventFull'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -266,6 +378,8 @@ paths:
         '500':
           $ref: '#/components/responses/Internal'
     get:
+      security:
+        - bearerAuth: []
       tags: [Private, events]
       operationId: getUserEvents
       summary: List the events of a user
@@ -288,12 +402,18 @@ paths:
                   $ref: '#/components/schemas/EventShort'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/Internal'
   /users/{userId}/events/{eventId}:
     get:
+      security:
+        - bearerAuth: []
       tags: [Private, events]
       operationId: getUserEvent
       summary: Get an event of a user
@@ -309,11 +429,17 @@ paths:
                 $ref: '#/components/schemas/EventFull'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/Internal'
     patch:
+      security:
+        - bearerAuth: []
       tags: [Private, events]
       operationId: updateUserEvent
       summary: Change an event of a user
@@ -336,6 +462,10 @@ paths:
                 $ref: '#/components/schemas/EventFull'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -344,6 +474,8 @@ paths:
           $ref: '#/components/responses/Internal'
   /admin/events:
     get:
+      security:
+        - bearerAuth: []
       tags: [Admin, events]
       operationId: searchAdminEvents
       summary: Search events
@@ -399,10 +531,16 @@ paths:
                   $ref: '#/components/schemas/EventFull'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/Internal'
   /admin/events/{eventId}:
     patch:
+      security:
+        - bearerAuth: []
       tags: [Admin, events]
       operationId: updateAdminEvent
       summary: Change and moderate an event
@@ -426,6 +564,10 @@ paths:
                 $ref: '#/components/schemas/EventFull'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -434,6 +576,7 @@ paths:
           $ref: '#/components/responses/Internal'
   /events:
     get:
+      security: []
       tags: [Public, events]
       operationId: getEvents
       summary: Search published events
@@ -499,6 +642,7 @@ paths:
           $ref: '#/components/responses/Internal'
   /events/{id}:
     get:
+      security: []
       tags: [Public, events]
       operationId: getEvent
       summary: Get a published event
@@ -526,6 +670,8 @@ paths:
           $ref: '#/components/responses/Internal'
   /users/{userId}/requests:
     post:
+      security:
+        - bearerAuth: []
       tags: [Private, requests]
       operationId: addParticipationRequest
       summary: Ask to take part in an event
@@ -552,6 +698,10 @@ paths:
                 $ref: '#/components/schemas/ParticipationRequest'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -559,6 +709,8 @@ paths:
         '500':
           $ref: '#/components/responses/Internal'
     get:
+      security:
+        - bearerAuth: []
       tags: [Private, requests]
       operationId: getUserRequests
       summary: List the requests of a user
@@ -575,12 +727,18 @@ paths:
                   $ref: '#/components/schemas/ParticipationRequest'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/Internal'
   /users/{userId}/requests/{requestId}/cancel:
     patch:
+      security:
+        - bearerAuth: []
       tags: [Private, requests]
       operationId: cancelRequest
       summary: Cancel a request
@@ -602,6 +760,10 @@ paths:
                 $ref: '#/components/schemas/ParticipationRequest'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -610,6 +772,8 @@ paths:
           $ref: '#/components/responses/Internal'
   /users/{userId}/events/{eventId}/requests:
     get:
+      security:
+        - bearerAuth: []
       tags: [Private, requests]
       operationId: getEventRequests
       summary: List the requests to an event of a user
@@ -627,11 +791,17 @@ paths:
                   $ref: '#/components/schemas/ParticipationRequest'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/Internal'
     patch:
+      security:
+        - bearerAuth: []
       tags: [Private, requests]
       operationId: changeRequestStatus
       summary: Confirm or reject requests to an event
@@ -657,6 +827,10 @@ paths:
                 $ref: '#/components/schemas/RequestStatusUpdateResult'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -665,6 +839,8 @@ paths:
           $ref: '#/components/responses/Internal'
   /admin/compilations:
     post:
+      security:
+        - bearerAuth: []
       tags: [Admin, compilations]
       operationId: saveCompilation
       summary: Add a compilation
@@ -683,6 +859,10 @@ paths:
                 $ref: '#/components/schemas/Compilation'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -691,6 +871,8 @@ paths:
           $ref: '#/components/responses/Internal'
   /admin/compilations/{compId}:
     patch:
+      security:
+        - bearerAuth: []
       tags: [Admin, compilations]
       operationId: updateCompilation
       summary: Change a compilation
@@ -712,6 +894,10 @@ paths:
                 $ref: '#/components/schemas/Compilation'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -719,6 +905,8 @@ paths:
         '500':
           $ref: '#/components/responses/Internal'
     delete:
+      security:
+        - bearerAuth: []
       tags: [Admin, compilations]
       operationId: deleteCompilation
       summary: Delete a compilation
@@ -729,12 +917,17 @@ paths:
           description: The compilation is deleted.
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/Internal'
   /compilations:
     get:
+      security: []
       tags: [Public, compilations]
       operationId: getCompilations
       summary: List compilations
@@ -765,6 +958,7 @@ paths:
           $ref: '#/components/responses/Internal'
   /compilations/{compId}:
     get:
+      security: []
       tags: [Public, compilations]
       operationId: getCompilation
       summary: Get a compilation
@@ -785,6 +979,8 @@ paths:
           $ref: '#/components/responses/Internal'
   /users/{userId}/events/{eventId}/comments:
     post:
+      security:
+        - bearerAuth: []
       tags: [Private, comments]
       operationId: addComment
       summary: Comment on an event
@@ -807,6 +1003,10 @@ paths:
                 $ref: '#/components/schemas/Comment'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
@@ -815,6 +1015,8 @@ paths:
           $ref: '#/components/responses/Internal'
   /users/{userId}/comments:
     get:
+      security:
+        - bearerAuth: []
       tags: [Private, comments]
       operationId: getUserComments
       summary: List the comments of a user
@@ -837,12 +1039,18 @@ paths:
                   $ref: '#/components/schemas/Comment'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/Internal'
   /users/{userId}/comments/{commentId}:
     patch:
+      security:
+        - bearerAuth: []
       tags: [Private, comments]
       operationId: editComment
       summary: Edit own comment
@@ -864,11 +1072,17 @@ paths:
                 $ref: '#/components/schemas/Comment'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/Internal'
     delete:
+      security:
+        - bearerAuth: []
       tags: [Private, comments]
       operationId: deleteOwnComment
       summary: Delete own comment
@@ -880,12 +1094,17 @@ paths:
           description: The comment is deleted.
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/Internal'
   /events/{id}/comments:
     get:
+      security: []
       tags: [Public, comments]
       operationId: getEventComments
       summary: List the comments on an event
@@ -920,6 +1139,8 @@ paths:
           $ref: '#/components/responses/Internal'
   /admin/comments:
     get:
+      security:
+        - bearerAuth: []
       tags: [Admin, comments]
       operationId: searchComments
       summary: Search comments
@@ -965,10 +1186,16 @@ paths:
                   $ref: '#/components/schemas/Comment'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/Internal'
   /admin/comments/{commentId}:
     delete:
+      security:
+        - bearerAuth: []
       tags: [Admin, comments]
       operationId: deleteComment
       summary: Delete a comment
@@ -979,12 +1206,17 @@ paths:
           description: The comment is deleted.
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/Internal'
   /healthz:
     get:
+      security: []
       tags: [Operations]
       operationId: health
       summary: Liveness and database check
@@ -1003,6 +1235,7 @@ paths:
                 $ref: '#/components/schemas/ApiError'
   /readyz:
     get:
+      security: []
       tags: [Operations]
       operationId: ready
       summary: Readiness
@@ -1022,6 +1255,7 @@ paths:
                 $ref: '#/components/schemas/ApiError'
   /metrics:
     get:
+      security: []
       tags: [Operations]
       operationId: metrics
       summary: Prometheus metrics
@@ -1034,6 +1268,7 @@ paths:
                 type: string
   /openapi.yaml:
     get:
+      security: []
       tags: [Operations]
       operationId: openapi
       summary: This document
@@ -1045,6 +1280,14 @@ paths:
               schema:
                 type: string
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        The token from `POST /auth/login`. It is only checked when the service
+        runs with `AUTH_ENABLED=true`; otherwise every endpoint is open.
   parameters:
     From:
       name: from
@@ -1147,6 +1390,23 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ApiError'
+    Unauthorized:
+      description: The token is missing, not valid or expired, or the email or the password is wrong.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            example: Bearer realm="ewm"
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Forbidden:
+      description: The caller is known but may not do this.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
     Conflict:
       description: The request breaks an integrity rule.
       content:
@@ -1208,6 +1468,62 @@ components:
           minLength: 6
           maxLength: 254
           example: ivan.petrov@practicummail.ru
+        password:
+          type: string
+          format: password
+          description: |
+            Optional, 8 characters to 72 bytes. A user without a password
+            cannot log in. Needs authentication to be turned on.
+          minLength: 8
+          maxLength: 72
+    Registration:
+      type: object
+      required: [name, email, password]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 250
+          example: Ivan Petrov
+        email:
+          type: string
+          minLength: 6
+          maxLength: 254
+          example: ivan.petrov@practicummail.ru
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+    Login:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          example: ivan.petrov@practicummail.ru
+        password:
+          type: string
+          format: password
+    TokenResponse:
+      type: object
+      required: [token, tokenType, expiresAt, role, user]
+      properties:
+        token:
+          type: string
+          description: A JWT.
+        tokenType:
+          type: string
+          example: Bearer
+        expiresAt:
+          $ref: '#/components/schemas/DateTime'
+        role:
+          type: string
+          enum: [USER, ADMIN]
+        user:
+          $ref: '#/components/schemas/User'
     User:
       type: object
       required: [id, name, email]

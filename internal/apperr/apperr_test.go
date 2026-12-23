@@ -36,7 +36,8 @@ func TestUnclassifiedErrors(t *testing.T) {
 
 func TestKindString(t *testing.T) {
 	for kind, want := range map[apperr.Kind]string{
-		apperr.Invalid: "invalid", apperr.NotFound: "not found", apperr.Conflict: "conflict", 0: "unknown",
+		apperr.Invalid: "invalid", apperr.NotFound: "not found", apperr.Conflict: "conflict",
+		apperr.Unauthorized: "unauthorized", apperr.Forbidden: "forbidden", 0: "unknown",
 	} {
 		if got := kind.String(); got != want {
 			t.Errorf("Kind(%d) = %q, want %q", int(kind), got, want)

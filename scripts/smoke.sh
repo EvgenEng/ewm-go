@@ -157,4 +157,32 @@ expect 409 status -X DELETE "$main/admin/categories/1"
 expect 409 status -X DELETE "$main/admin/users/1"
 expect 409 status -X DELETE "$main/admin/users/$guest_id"
 
+echo "== authentication"
+# Restart the main service with authentication on. Its database stays.
+AUTH_ENABLED=true JWT_SECRET=smoke-test-secret-of-32-bytes-or-more \
+  ADMIN_EMAIL=admin@example.com ADMIN_PASSWORD='smoke admin password' \
+  docker compose up -d --force-recreate --no-deps --wait main-service
+for _ in $(seq 1 30); do
+  curl -fsS "$main/healthz" >/dev/null && break
+  sleep 1
+done
+json='Content-Type: application/json'
+expect 200 status "$main/categories"
+expect 401 status "$main/admin/users"
+expect 401 status -X POST "$main/auth/login" -H "$json" -d '{"email":"admin@example.com","password":"wrong password"}'
+admin_login=$(curl -fsS -X POST "$main/auth/login" -H "$json" -d '{"email":"admin@example.com","password":"smoke admin password"}')
+admin_token=$(echo "$admin_login" | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
+test -n "$admin_token"
+expect 200 status "$main/admin/users" -H "Authorization: Bearer $admin_token"
+expect 201 status -X POST "$main/auth/register" -H "$json" -d '{"name":"Мария Сидорова","email":"maria@example.com","password":"maria password 1"}'
+maria_login=$(curl -fsS -X POST "$main/auth/login" -H "$json" -d '{"email":"maria@example.com","password":"maria password 1"}')
+maria_token=$(echo "$maria_login" | grep -o '"token":"[^"]*"' | cut -d'"' -f4)
+test -n "$maria_token"
+maria_id=$(echo "$maria_login" | grep -o '"id":[0-9]*' | cut -d: -f2)
+expect 401 status "$main/users/$maria_id/events"
+expect 200 status "$main/users/$maria_id/events" -H "Authorization: Bearer $maria_token"
+expect 403 status "$main/users/1/events" -H "Authorization: Bearer $maria_token"
+expect 403 status "$main/admin/users" -H "Authorization: Bearer $maria_token"
+expect 200 status "$main/users/$maria_id/events" -H "Authorization: Bearer $admin_token"
+
 echo "smoke test passed"

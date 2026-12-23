@@ -55,8 +55,8 @@ Invoke-RestMethod -Method Post -Uri http://localhost:8080/admin/users `
 ```
 
 Configuration is by environment variables: `DATABASE_URL` (required), `HTTP_ADDR`, `LOG_LEVEL`, `LOG_FORMAT`,
-`SHUTDOWN_TIMEOUT`, `SHUTDOWN_DELAY`, and for main-service `STATS_SERVICE_URL` (empty: views are not counted) and
-`VIEWS_SYNC_INTERVAL`.
+`SHUTDOWN_TIMEOUT`, `SHUTDOWN_DELAY`, and for main-service `STATS_SERVICE_URL` (empty: views are not counted),
+`VIEWS_SYNC_INTERVAL`, `AUTH_ENABLED`, `JWT_SECRET`, `JWT_TTL`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
 
 ## Observability
 
@@ -96,6 +96,24 @@ curl 'localhost:8080/admin/users?size=100&cursor=eyJrIjoiaWQiLCJpIjoxMDB9'
 - The views counter changes (a background sync refreshes it) while a cursor remembers the value at the time. An event
   whose views overtake the cursor between two requests does not show up on the next page, which is the price of
   keyset paging on a counter. Sort by date for an exact walk in a fixed order.
+
+## Authentication
+
+By default (`AUTH_ENABLED=false`) nothing changes and every endpoint is open. With `AUTH_ENABLED=true` the main service
+wants a token: `/admin/...` is for administrators, `/users/{userId}/...` for that user and administrators, everything
+else (`/events`, `/categories`, `/compilations`, `/auth/...`, probes) is public. The rule comes from the route path, so a
+new route under those prefixes is protected at once; a test walks every route with no token, a bad, an expired and
+another user's token, and a second test compares the OpenAPI document with the result.
+
+`POST /auth/register` creates a `USER`, `POST /auth/login` returns an HS256 JWT with the role and the expiry time, and
+`POST /admin/users` takes an optional `password`. The first administrator is created at start from `ADMIN_EMAIL` and
+`ADMIN_PASSWORD` unless the address exists. Passwords are bcrypt hashes (8 characters to 72 bytes); a wrong email and a
+wrong password look the same. A missing, bad or expired token gives `401` with `WWW-Authenticate: Bearer`, someone
+else's resource or a wrong role `403`. The service does not start with authentication on and no `JWT_SECRET` of at
+least 32 bytes. `JWT_TTL` defaults to `1h`.
+
+Left out on purpose: refresh tokens, revoking a token before it expires, email confirmation, password recovery and
+limits on login attempts.
 
 ## API documentation (OpenAPI)
 

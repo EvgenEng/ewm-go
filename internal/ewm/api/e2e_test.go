@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/EvgenEng/ewm-go/internal/ewm/api"
 	"github.com/EvgenEng/ewm-go/internal/ewm/category"
 	"github.com/EvgenEng/ewm-go/internal/ewm/comment"
@@ -31,6 +33,13 @@ import (
 // real stats-service on a database of its own.
 func newE2E(t *testing.T) *fixture {
 	t.Helper()
+	return newE2EWith(t, nil)
+}
+
+// newE2EWith is newE2E with extra options for the handler. They are built
+// from the pool of the main service, because they may need the database.
+func newE2EWith(t *testing.T, option func(*pgxpool.Pool) api.Option) *fixture {
+	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	statsPool := pgtest.New(t, statspg.Migrate)
@@ -45,6 +54,10 @@ func newE2E(t *testing.T) *fixture {
 	eventStore := postgres.NewEventStore(pool)
 	events := event.NewService(eventStore, event.WithStats(statsClient))
 	viewSync := event.NewViewSync(eventStore, statsClient, log)
+	var opts []api.Option
+	if option != nil {
+		opts = append(opts, option(pool))
+	}
 	handler := api.New(
 		user.NewService(postgres.NewUserStore(pool)),
 		category.NewService(postgres.NewCategoryStore(pool)),
@@ -53,6 +66,7 @@ func newE2E(t *testing.T) *fixture {
 		compilation.NewService(postgres.NewCompilationStore(pool)),
 		comment.NewService(postgres.NewCommentStore(pool)),
 		pool, slog.New(slog.NewTextHandler(io.Discard, nil)),
+		opts...,
 	)
 	// Every response of the end-to-end tests must match the OpenAPI document.
 	srv := httptest.NewServer(openapitest.Load(t, api.OpenAPI()).Wrap(t, handler))
