@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 
+	"github.com/EvgenEng/ewm-go/internal/apperr"
 	"github.com/EvgenEng/ewm-go/internal/ewm/paging"
 	"github.com/EvgenEng/ewm-go/internal/ewm/user"
 	"github.com/EvgenEng/ewm-go/internal/httpx"
@@ -11,6 +12,8 @@ import (
 type newUserRequest struct {
 	Name  string `json:"name"`
 	Email string `json:"email"`
+	// Password is optional: a user that has none cannot log in.
+	Password string `json:"password"`
 }
 
 type userResponse struct {
@@ -29,7 +32,18 @@ func (h *Handler) createUser(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(h.log, w, r, err)
 		return
 	}
-	u, err := h.users.Create(r.Context(), req.Name, req.Email)
+	var (
+		u   user.User
+		err error
+	)
+	switch {
+	case req.Password == "":
+		u, err = h.users.Create(r.Context(), req.Name, req.Email)
+	case h.auth == nil:
+		err = apperr.New(apperr.Invalid, "password: authentication is not enabled")
+	default:
+		u, err = h.auth.Register(r.Context(), req.Name, req.Email, req.Password)
+	}
 	if err != nil {
 		httpx.Fail(h.log, w, r, err)
 		return

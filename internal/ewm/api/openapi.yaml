@@ -29,6 +29,7 @@ servers:
   - url: http://localhost:8080
     description: Local run (docker compose)
 tags:
+  - name: Authentication
   - name: Admin, users
   - name: Admin, categories
   - name: Public, categories
@@ -43,6 +44,65 @@ tags:
   - name: Admin, comments
   - name: Operations
 paths:
+  /auth/register:
+    post:
+      tags: [Authentication]
+      operationId: register
+      summary: Register
+      description: |
+        Creates a user with a password and the role USER. Needs authentication
+        to be turned on (`AUTH_ENABLED=true`); otherwise 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Registration'
+      responses:
+        '201':
+          description: The user is created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/Internal'
+  /auth/login:
+    post:
+      tags: [Authentication]
+      operationId: login
+      summary: Log in
+      description: |
+        Exchanges the email and the password for a token. Send it as
+        `Authorization: Bearer <token>`. A token cannot be revoked before it
+        expires. Needs authentication to be turned on; otherwise 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Login'
+      responses:
+        '200':
+          description: The token.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/Internal'
   /admin/users:
     post:
       tags: [Admin, users]
@@ -1147,6 +1207,23 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ApiError'
+    Unauthorized:
+      description: The token is missing, not valid or expired, or the email or the password is wrong.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            example: Bearer realm="ewm"
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Forbidden:
+      description: The caller is known but may not do this.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
     Conflict:
       description: The request breaks an integrity rule.
       content:
@@ -1208,6 +1285,62 @@ components:
           minLength: 6
           maxLength: 254
           example: ivan.petrov@practicummail.ru
+        password:
+          type: string
+          format: password
+          description: |
+            Optional, 8 characters to 72 bytes. A user without a password
+            cannot log in. Needs authentication to be turned on.
+          minLength: 8
+          maxLength: 72
+    Registration:
+      type: object
+      required: [name, email, password]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          minLength: 2
+          maxLength: 250
+          example: Ivan Petrov
+        email:
+          type: string
+          minLength: 6
+          maxLength: 254
+          example: ivan.petrov@practicummail.ru
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 72
+    Login:
+      type: object
+      required: [email, password]
+      additionalProperties: false
+      properties:
+        email:
+          type: string
+          example: ivan.petrov@practicummail.ru
+        password:
+          type: string
+          format: password
+    TokenResponse:
+      type: object
+      required: [token, tokenType, expiresAt, role, user]
+      properties:
+        token:
+          type: string
+          description: A JWT.
+        tokenType:
+          type: string
+          example: Bearer
+        expiresAt:
+          $ref: '#/components/schemas/DateTime'
+        role:
+          type: string
+          enum: [USER, ADMIN]
+        user:
+          $ref: '#/components/schemas/User'
     User:
       type: object
       required: [id, name, email]

@@ -98,18 +98,22 @@ type Handler struct {
 	comments     Comments
 	db           Pinger
 	log          *slog.Logger
+	auth         Auth // nil while authentication is off
 }
 
 // New returns the http.Handler of the service. db backs the health check.
-func New(users Users, categories Categories, events Events, requests Requests, compilations Compilations, comments Comments, db Pinger, log *slog.Logger) http.Handler {
+func New(users Users, categories Categories, events Events, requests Requests, compilations Compilations, comments Comments, db Pinger, log *slog.Logger, opts ...Option) http.Handler {
 	h := &Handler{
 		users: users, categories: categories, events: events, requests: requests, compilations: compilations, comments: comments,
 		db: db, log: log,
 	}
+	for _, opt := range opts {
+		opt(h)
+	}
 
 	mux := http.NewServeMux()
 	for _, r := range h.routes() {
-		mux.HandleFunc(r.pattern, r.handler)
+		mux.HandleFunc(r.pattern, h.guard(accessOf(r.pattern), r.handler))
 	}
 
 	return httpx.Chain(mux, httpx.Recover(log), httpx.AccessLog(log))
@@ -124,6 +128,8 @@ type route struct {
 // routes lists every endpoint of the service.
 func (h *Handler) routes() []route {
 	return []route{
+		{"POST /auth/register", h.register},
+		{"POST /auth/login", h.login},
 		{"POST /admin/users", h.createUser},
 		{"GET /admin/users", h.listUsers},
 		{"DELETE /admin/users/{userId}", h.deleteUser},

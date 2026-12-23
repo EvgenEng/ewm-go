@@ -91,16 +91,22 @@ type fixture struct {
 	syncViews func(t *testing.T)
 }
 
-func newFixture(t *testing.T, db api.Pinger) *fixture {
+func newFixture(t *testing.T, db api.Pinger, opts ...api.Option) *fixture {
 	t.Helper()
 	f := &fixture{users: &fakeUsers{}, categories: &fakeCategories{}, events: &fakeEvents{}, requests: &fakeRequests{}, compilations: &fakeCompilations{}, comments: &fakeComments{}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	f.srv = httptest.NewServer(api.New(f.users, f.categories, f.events, f.requests, f.compilations, f.comments, db, log))
+	f.srv = httptest.NewServer(api.New(f.users, f.categories, f.events, f.requests, f.compilations, f.comments, db, log, opts...))
 	t.Cleanup(f.srv.Close)
 	return f
 }
 
 func (f *fixture) do(t *testing.T, method, path, body string) *http.Response {
+	t.Helper()
+	return f.doAs(t, "", method, path, body)
+}
+
+// doAs sends the request with a bearer token; no header for an empty token.
+func (f *fixture) doAs(t *testing.T, token, method, path, body string) *http.Response {
 	t.Helper()
 	req, err := http.NewRequest(method, f.srv.URL+path, strings.NewReader(body))
 	if err != nil {
@@ -108,6 +114,9 @@ func (f *fixture) do(t *testing.T, method, path, body string) *http.Response {
 	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
