@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.26 AS build
+FROM golang:1.27 AS build
 ARG SERVICE=stats-service
 ARG GOPROXY=https://proxy.golang.org,direct
 ARG VERSION=dev
