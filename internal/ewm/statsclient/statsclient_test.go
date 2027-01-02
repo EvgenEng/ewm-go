@@ -3,10 +3,13 @@ package statsclient_test
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -139,5 +142,44 @@ func TestRequestIDIsPassedOn(t *testing.T) {
 	}
 	if want := []string{"trace-7", "trace-7", ""}; !reflect.DeepEqual(seen, want) {
 		t.Errorf("ids seen by stats-service = %q, want %q", seen, want)
+	}
+}
+
+func TestDefaultClientReusesConnections(t *testing.T) {
+	var opened atomic.Int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(5 * time.Millisecond) // keep the calls overlapping
+		w.WriteHeader(http.StatusCreated)
+	}))
+	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
+		if s == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	c, err := statsclient.New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Five rounds of twenty calls that overlap. The standard transport keeps
+	// two idle connections, so after the first round it would open about
+	// eighteen new ones in each round.
+	for range 5 {
+		var wg sync.WaitGroup
+		for range 20 {
+			wg.Go(func() {
+				if err := c.RecordHit(context.Background(), "/events/1", "192.0.2.1"); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+		wg.Wait()
+	}
+
+	if n := opened.Load(); n > 40 {
+		t.Errorf("%d connections were opened for 100 calls in rounds of 20: they are not reused", n)
 	}
 }
