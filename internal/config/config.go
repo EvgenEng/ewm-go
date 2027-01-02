@@ -23,6 +23,10 @@ type Config struct {
 	// ShutdownDelay is how long the service keeps serving after /readyz has
 	// started to fail, so that a load balancer can take it out of rotation.
 	ShutdownDelay time.Duration
+	// PprofAddr, when set, is the address of a second listener with the
+	// profiling endpoints of net/http/pprof. It is off by default, and it
+	// belongs on a loopback address: a profile shows the insides of the service.
+	PprofAddr string
 }
 
 // Load reads the configuration through getenv. defaultAddr is the listen
@@ -32,6 +36,7 @@ func Load(getenv func(string) string, defaultAddr string) (Config, error) {
 		Addr:            valueOr(getenv("HTTP_ADDR"), defaultAddr),
 		DatabaseURL:     getenv("DATABASE_URL"),
 		ShutdownTimeout: 10 * time.Second,
+		PprofAddr:       getenv("PPROF_ADDR"),
 	}
 	if cfg.DatabaseURL == "" {
 		return Config{}, errors.New("DATABASE_URL is required")

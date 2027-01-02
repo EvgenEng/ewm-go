@@ -37,9 +37,13 @@ func TestLoadOverrides(t *testing.T) {
 		"LOG_FORMAT":       "JSON",
 		"SHUTDOWN_TIMEOUT": "3s",
 		"SHUTDOWN_DELAY":   "5s",
+		"PPROF_ADDR":       "127.0.0.1:6060",
 	}), ":8080")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if cfg.PprofAddr != "127.0.0.1:6060" {
+		t.Errorf("PprofAddr = %q", cfg.PprofAddr)
 	}
 	if cfg.Addr != "127.0.0.1:8081" || cfg.LogLevel != slog.LevelDebug || !cfg.JSONLogs || cfg.ShutdownTimeout != 3*time.Second || cfg.ShutdownDelay != 5*time.Second {
 		t.Errorf("got %+v", cfg)

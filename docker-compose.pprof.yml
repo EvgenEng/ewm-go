@@ -1,0 +1,9 @@
+# Opens the profiling endpoints of main-service on the host's loopback only:
+#   docker compose -f docker-compose.yml -f docker-compose.pprof.yml up -d
+# Then: go tool pprof "http://127.0.0.1:6060/debug/pprof/profile?seconds=10"
+services:
+  main-service:
+    environment:
+      PPROF_ADDR: 0.0.0.0:6060
+    ports:
+      - "127.0.0.1:6060:6060"

@@ -99,6 +99,12 @@ func Run(ctx context.Context, getenv func(string) string, spec Spec) error {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	if cfg.PprofAddr != "" {
+		if err := servePprof(ctx, cfg.PprofAddr, log); err != nil {
+			return err
+		}
+	}
+
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
