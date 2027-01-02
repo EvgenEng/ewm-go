@@ -47,6 +47,8 @@ func Schema(t testing.TB) string {
 	}
 	t.Cleanup(admin.Close)
 
+	ensureExtensions(ctx, t, admin)
+
 	var suffix [6]byte
 	if _, err := rand.Read(suffix[:]); err != nil {
 		t.Fatal(err)
@@ -68,9 +70,32 @@ func Schema(t testing.TB) string {
 		t.Fatalf("parse TEST_DATABASE_URL: %v", err)
 	}
 	q := u.Query()
-	q.Set("search_path", schema)
+	q.Set("search_path", schema+",public")
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+// ensureExtensions installs the extensions that migrations need into the public
+// schema, which every test schema can see. An extension that a migration created
+// inside a test schema would vanish with it, and a parallel test that found it
+// already installed would then not see its operator classes. Tests of
+// different packages run in parallel, so installing is serialized with a lock.
+func ensureExtensions(ctx context.Context, t testing.TB, admin *pgxpool.Pool) {
+	t.Helper()
+	tx, err := admin.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(7291034)"); err != nil {
+		t.Fatalf("lock: %v", err)
+	}
+	if _, err := tx.Exec(ctx, "CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public"); err != nil {
+		t.Fatalf("create extension: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
 }
 
 // New creates a fresh schema, applies migrate to it and returns a pool

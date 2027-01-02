@@ -53,13 +53,28 @@ func New(baseURL string, opts ...Option) (*Client, error) {
 	}
 	c := &Client{
 		base: strings.TrimRight(baseURL, "/"),
-		http: &http.Client{Timeout: 3 * time.Second},
+		http: newHTTPClient(),
 		now:  time.Now,
 	}
 	for _, opt := range opts {
 		opt(c)
 	}
 	return c, nil
+}
+
+// idleConns is how many idle connections to stats-service the client keeps.
+// Every request of the main service to a public page makes one call, so under
+// load there are as many calls at once as there are requests. The standard
+// transport keeps two idle connections per host and opens a new one for
+// nearly every call, and a connection that is opened and closed for each call
+// cost about a tenth of the processor time of the main service under load.
+const idleConns = 128
+
+func newHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConns = idleConns
+	transport.MaxIdleConnsPerHost = idleConns
+	return &http.Client{Transport: transport, Timeout: 3 * time.Second}
 }
 
 // RecordHit tells stats-service that visitor ip has requested uri.
