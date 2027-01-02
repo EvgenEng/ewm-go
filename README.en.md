@@ -95,6 +95,33 @@ go tool pprof -top -cum "http://127.0.0.1:6060/debug/pprof/profile?seconds=10"
 docker compose exec main-db psql -U postgres -d ewm_main -c "EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM events WHERE state = 'PUBLISHED' AND (annotation ILIKE '%zzzznotfound%' OR description ILIKE '%zzzznotfound%') ORDER BY event_date, id LIMIT 10"
 ```
 
+### What was found
+
+Data: 200,000 events, 2,000,000 visits; hammer, 20 clients, 10 seconds, a laptop running Docker Desktop.
+
+**Text search.** The profile and the query plan point to one bottleneck: `annotation ILIKE '%text%' OR description ILIKE '%text%'`
+cannot use an ordinary index. `EXPLAIN (ANALYZE)` shows a walk over `events_state_date_idx` that discards about 180,000 rows one by
+one on every request. Migration `00008` adds two GIN indexes with `pg_trgm` over published events, and the same query
+runs as a bitmap over the two indexes.
+
+| `GET /events?text=event%2019999` | Before | After |
+| --- | --- | --- |
+| Throughput | 12.8 requests/s | 513.6 requests/s |
+| p50 | 1.20 s | 37.3 ms |
+| p99 | 2.34 s | 68.8 ms |
+
+That is about 40 times more throughput and a 32 times lower p50.
+
+**Connections to stats-service.** Every public request makes one call to stats-service. The client kept only two idle
+connections, so under load it opened a new one for almost every call: in the CPU profile of `GET /events` about 10% of the
+time went into setting up TCP connections. Now the client keeps up to 128 connections (`TestDefaultClientReusesConnections`
+fails if it goes back to two). Throughput does not show it on my machine: `/events` gave 1842 requests/s before and 1825
+after, which is within the noise, so I do not claim a gain.
+
+**About noise.** On a laptop the same request varies a lot from run to run: `/events/1234` showed 787, 556 and 1034
+requests/s on the same data, `sort=VIEWS` showed 991, 871 and 1455. So a difference below one and a half times between
+two runs is not a result, and a comparison needs several repeated runs. The text search is far outside this spread.
+
 ## Observability
 
 Both services serve `GET /healthz` (database reachable), `GET /readyz` (database reachable and not shutting
