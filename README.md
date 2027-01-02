@@ -195,6 +195,43 @@ Email и название категории сравниваются без у�
 один и тот же адрес. Уникальность гарантирует база данных, поэтому два одновременных запроса
 с одним адресом не создадут двух пользователей.
 
+## Производительность
+
+Как проверить, что сервис выдерживает нагрузку, и где он упирается. Всё ниже воспроизводимо на своей машине.
+
+**1. Данные.** На пустой базе любой запрос быстрый, поэтому сначала её нужно заполнить: 5 000 пользователей,
+200 000 событий, около 800 000 заявок и 2 000 000 посещений в статистике (около 15 секунд на каждый скрипт).
+
+```powershell
+docker compose up -d
+Get-Content scripts\seed-main.sql  | docker compose exec -T main-db  psql -U postgres -d ewm_main
+Get-Content scripts\seed-stats.sql | docker compose exec -T stats-db psql -U postgres -d ewm_stats
+```
+
+**2. Нагрузка.** [hammer](https://github.com/EvgenEng/hammer) бьёт по эндпоинту 20 параллельными клиентами 10 секунд:
+
+```powershell
+hammer -d 10s -c 20 "http://localhost:8080/events"
+hammer -d 10s -c 20 "http://localhost:8080/events?text=event%2019999"
+hammer -d 10s -c 20 "http://localhost:8080/events?sort=VIEWS"
+hammer -d 10s -c 20 "http://localhost:8080/events/1234"
+```
+
+**3. Профиль.** Профилирование выключено по умолчанию. Переменная `PPROF_ADDR` включает его на отдельном порту,
+который нельзя открывать наружу; готовый вариант для compose лежит в `docker-compose.pprof.yml`.
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.pprof.yml up -d
+# во втором окне, пока идёт hammer:
+go tool pprof -top -cum "http://127.0.0.1:6060/debug/pprof/profile?seconds=10"
+```
+
+**4. План запроса.** Медленный запрос ищут в профиле, а почему он медленный, показывает `EXPLAIN (ANALYZE, BUFFERS)`:
+
+```powershell
+docker compose exec main-db psql -U postgres -d ewm_main -c "EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM events WHERE state = 'PUBLISHED' AND (annotation ILIKE '%zzzznotfound%' OR description ILIKE '%zzzznotfound%') ORDER BY event_date, id LIMIT 10"
+```
+
 ## Наблюдаемость
 
 У обоих сервисов одинаковый набор служебных эндпоинтов:

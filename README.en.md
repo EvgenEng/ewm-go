@@ -58,6 +58,43 @@ Configuration is by environment variables: `DATABASE_URL` (required), `HTTP_ADDR
 `SHUTDOWN_TIMEOUT`, `SHUTDOWN_DELAY`, and for main-service `STATS_SERVICE_URL` (empty: views are not counted),
 `VIEWS_SYNC_INTERVAL`, `AUTH_ENABLED`, `JWT_SECRET`, `JWT_TTL`, `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
 
+## Performance
+
+How to check that the service holds up under load and where it gives out. Everything below can be repeated on your own machine.
+
+**1. Data.** Any query is fast on an empty database, so fill it first: 5,000 users, 200,000 events, about
+800,000 requests and 2,000,000 visits in the statistics (about 15 seconds per script).
+
+```powershell
+docker compose up -d
+Get-Content scripts\seed-main.sql  | docker compose exec -T main-db  psql -U postgres -d ewm_main
+Get-Content scripts\seed-stats.sql | docker compose exec -T stats-db psql -U postgres -d ewm_stats
+```
+
+**2. Load.** [hammer](https://github.com/EvgenEng/hammer) hits an endpoint with 20 parallel clients for 10 seconds:
+
+```powershell
+hammer -d 10s -c 20 "http://localhost:8080/events"
+hammer -d 10s -c 20 "http://localhost:8080/events?text=event%2019999"
+hammer -d 10s -c 20 "http://localhost:8080/events?sort=VIEWS"
+hammer -d 10s -c 20 "http://localhost:8080/events/1234"
+```
+
+**3. Profile.** Profiling is off by default. The `PPROF_ADDR` variable turns it on at a separate port that must
+not be exposed; a ready setup for compose is in `docker-compose.pprof.yml`.
+
+```powershell
+docker compose -f docker-compose.yml -f docker-compose.pprof.yml up -d
+# in a second window, while hammer runs:
+go tool pprof -top -cum "http://127.0.0.1:6060/debug/pprof/profile?seconds=10"
+```
+
+**4. Query plan.** The profile finds the slow query, and `EXPLAIN (ANALYZE, BUFFERS)` shows why it is slow:
+
+```powershell
+docker compose exec main-db psql -U postgres -d ewm_main -c "EXPLAIN (ANALYZE, BUFFERS) SELECT id FROM events WHERE state = 'PUBLISHED' AND (annotation ILIKE '%zzzznotfound%' OR description ILIKE '%zzzznotfound%') ORDER BY event_date, id LIMIT 10"
+```
+
 ## Observability
 
 Both services serve `GET /healthz` (database reachable), `GET /readyz` (database reachable and not shutting
